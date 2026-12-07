@@ -87,8 +87,8 @@ mod tests {
             latency_ms: None,
             expected_hz: Some(10.0),
             status: Some(TopicStatus::OutOfRange),
-            dropped: 0,
+            dropped: 3,
         };
-        assert!(format_stats(&s).ends_with("expected: 10 Hz OUT OF RANGE"));
+        assert!(format_stats(&s).ends_with("expected: 10 Hz OUT OF RANGE  dropped: 3"));
     }
 }

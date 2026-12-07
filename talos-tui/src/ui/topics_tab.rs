@@ -324,11 +324,12 @@ pub(crate) mod tests {
                 latency_ms: Some(3.5),
                 expected_hz: None,
                 status: None,
-                dropped: 0,
+                dropped: 7,
             }]);
         }
 
         let screen = render(&state);
+        assert!(screen.contains("Dropped 7"), "{screen}");
         assert!(
             screen
                 .lines()
