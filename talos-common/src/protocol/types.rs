@@ -226,7 +226,7 @@ pub struct PoseInfo {
     pub positions: Vec<(String, f64)>,
 }
 
-pub use super::params::{ParamInfo, ParamValue};
+pub use super::params::{ParamDescriptor, ParamInfo, ParamRange, ParamValue};
 
 /// ROS 2 logger severity levels (`rcl_interfaces/msg/LoggerLevel`). `UNSET`
 /// means the logger inherits the default level.

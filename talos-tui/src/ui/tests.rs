@@ -234,6 +234,7 @@ fn parameter_editor_keeps_type_current_input_and_failure_visible() {
         parameters: vec![ParamInfo {
             name: "gain".into(),
             value: ParamValue::Double(1.0),
+            descriptor: Default::default(),
         }],
         param_input: "2.0".to_string().into(),
         param_status: Some("set 'gain' rejected: read-only".into()),
@@ -281,6 +282,7 @@ fn long_parameter_values_cannot_push_input_or_error_offscreen() {
         parameters: vec![ParamInfo {
             name: "label".into(),
             value: ParamValue::String("界".repeat(100)),
+            descriptor: Default::default(),
         }],
         param_input: format!("{}END", "界".repeat(100)).into(),
         param_status: Some("error: read-only".into()),
@@ -302,6 +304,7 @@ fn parameter_arrows_select_rows_and_page_keys_scroll_status() {
             .map(|name| ParamInfo {
                 name: name.into(),
                 value: ParamValue::Bool(false),
+                descriptor: Default::default(),
             })
             .collect(),
         ..Default::default()

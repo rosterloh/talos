@@ -91,7 +91,7 @@ fn handle_get_param_response(
         Response::Parameters { parameters, .. } if json => print_json(&parameters),
         Response::Parameters { parameters, .. } => {
             for p in &parameters {
-                println!("{}: {} ({})", p.name, p.value, p.value.type_name());
+                println!("{}", format_param(p));
             }
             Ok(())
         }
@@ -100,7 +100,21 @@ fn handle_get_param_response(
     }
 }
 
-/// `[{"name", "type", "value"}]`, `type` as in the table's TYPE column.
+/// `name: value (type)`, then constraints in brackets and the description.
+fn format_param(p: &ParamInfo) -> String {
+    let mut line = format!("{}: {} ({})", p.name, p.value, p.value.type_name());
+    let constraints = p.descriptor.to_string();
+    if !constraints.is_empty() {
+        line.push_str(&format!(" [{constraints}]"));
+    }
+    if !p.descriptor.description.is_empty() {
+        line.push_str(&format!(" - {}", p.descriptor.description));
+    }
+    line
+}
+
+/// `[{"name", "type", "value", "description", "read_only", "range"}]`, `type`
+/// as in the table's TYPE column and `range` as text or null.
 fn print_json(parameters: &[ParamInfo]) -> Result<(), Box<dyn std::error::Error>> {
     let array: Vec<_> = parameters
         .iter()
@@ -109,6 +123,9 @@ fn print_json(parameters: &[ParamInfo]) -> Result<(), Box<dyn std::error::Error>
                 "name": p.name,
                 "type": p.value.type_name(),
                 "value": crate::json::param_value(&p.value),
+                "description": p.descriptor.description,
+                "read_only": p.descriptor.read_only,
+                "range": p.descriptor.range.map(|r| r.to_string()),
             })
         })
         .collect();
@@ -125,6 +142,22 @@ mod tests {
         let err = handle_list_params_response(Response::Error("boom".into()), false)
             .expect_err("list params error response should fail");
         assert_eq!(err.to_string(), "boom");
+    }
+
+    #[test]
+    fn format_param_shows_constraints_and_description() {
+        let mut p = ParamInfo {
+            name: "rate".into(),
+            value: ParamValue::Integer(10),
+            descriptor: Default::default(),
+        };
+        assert_eq!(format_param(&p), "rate: 10 (integer)");
+        p.descriptor.description = "loop rate".into();
+        p.descriptor.read_only = true;
+        assert_eq!(
+            format_param(&p),
+            "rate: 10 (integer) [read-only] - loop rate"
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use talos_common::config::{
     AgentConfig, QosProfile, SubscriptionConfig, TransportSettings, UdsTransportConfig,
 };
 use talos_common::protocol::messages::{Request, Response};
-use talos_common::protocol::types::{DynValue, ParamValue, Timestamp};
+use talos_common::protocol::types::{DynValue, ParamRange, ParamValue, Timestamp};
 use talos_common::session::ProtocolClient;
 use talos_common::session::uds::UdsProtocolClient;
 use tempfile::TempDir;
@@ -249,6 +249,12 @@ async fn uds_parameter_round_trip_against_live_node() {
         let _rate = node
             .declare_parameter("rate")
             .default(10_i64)
+            .description("loop rate")
+            .range(rclrs::ParameterRange {
+                lower: Some(0),
+                upper: Some(100),
+                step: Some(5),
+            })
             .mandatory()
             .expect("declare rate");
         node_tx.send(Arc::clone(&node)).expect("send node handle");
@@ -290,6 +296,16 @@ async fn uds_parameter_round_trip_against_live_node() {
         .find(|p| p.name == "rate")
         .expect("'rate' present in parameter list");
     assert_eq!(rate.value, ParamValue::Integer(10), "initial value");
+    assert_eq!(rate.descriptor.description, "loop rate");
+    assert_eq!(
+        rate.descriptor.range,
+        Some(ParamRange::Integer {
+            from: 0,
+            to: 100,
+            step: 5
+        })
+    );
+    assert!(!rate.descriptor.read_only);
 
     // Set the parameter to a new value.
     let response = client

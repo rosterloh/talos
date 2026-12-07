@@ -64,6 +64,10 @@ Get specific parameter values:
 talos-cli get-param /talos_agent use_sim_time rate
 ```
 
+`get-param` also prints what the node declares about each parameter: its range,
+whether it is read-only, and its description, e.g.
+`rate: 10 (integer) [[0, 100] step 5] - loop rate`.
+
 Set a parameter (the value type is inferred — `true`/`false` for bool, integers,
 floats, `[1, 2, 3]` for arrays, otherwise a string):
 
@@ -84,7 +88,7 @@ tools such as `jq`:
 |---|---|
 | `list-topics` | one array of `{name, type_name, publisher_count, subscriber_count}` |
 | `list-nodes` | one array of `{name, namespace, publishers, subscribers, services}` |
-| `list-params`, `get-param` | one array of `{name, type, value}` |
+| `list-params`, `get-param` | one array of `{name, type, value, description, read_only, range}` |
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
 | `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status}` object per line per second |
 

@@ -11,6 +11,7 @@ clients of that node's standard `rcl_interfaces` parameter services:
 
 - `<node>/list_parameters`
 - `<node>/get_parameters`
+- `<node>/describe_parameters`
 - `<node>/set_parameters`
 
 These clients are serviced by the bridge node's spinning executor. The agent
@@ -39,6 +40,15 @@ inferred:
 - a number with a decimal point &rarr; double
 - `[ ... ]` &rarr; an array (element type inferred from the contents)
 - anything else &rarr; string (surrounding quotes are stripped)
+
+## Descriptors
+
+Each listed or fetched value comes with what the node declares about it in its
+`ParameterDescriptor`: description, read-only flag, integer or floating-point
+range (`[from, to] step s`, where a step of 0 allows any value in range) and
+free-text constraints. The CLI and the TUI edit footer show them so you can see
+the limits before a set is rejected. If `describe_parameters` fails, values are
+still returned with an empty descriptor.
 
 ## Clients
 

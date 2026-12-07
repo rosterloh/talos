@@ -3,7 +3,7 @@ use std::error::Error;
 use ros_env::{builtin_interfaces, geometry_msgs, nav_msgs, rcl_interfaces, sensor_msgs, std_msgs};
 
 use talos_common::protocol::messages::Response;
-use talos_common::protocol::types::{DynValue, ParamValue, Timestamp};
+use talos_common::protocol::types::{DynValue, ParamDescriptor, ParamRange, ParamValue, Timestamp};
 use tokio::sync::mpsc;
 
 pub type TopicSender = mpsc::UnboundedSender<Response>;
@@ -465,6 +465,29 @@ pub fn param_value_from_ros(v: &rcl_interfaces::msg::ParameterValue) -> ParamVal
 
 /// Convert a [`ParamValue`] into a ROS 2 `ParameterValue` with the matching
 /// `type` tag and populated field.
+/// Convert a ROS 2 `ParameterDescriptor` into a [`ParamDescriptor`].
+pub fn param_descriptor_from_ros(d: &rcl_interfaces::msg::ParameterDescriptor) -> ParamDescriptor {
+    let range = if let Some(r) = d.integer_range.first() {
+        Some(ParamRange::Integer {
+            from: r.from_value,
+            to: r.to_value,
+            step: r.step,
+        })
+    } else {
+        d.floating_point_range.first().map(|r| ParamRange::Double {
+            from: r.from_value,
+            to: r.to_value,
+            step: r.step,
+        })
+    };
+    ParamDescriptor {
+        description: d.description.clone(),
+        additional_constraints: d.additional_constraints.clone(),
+        read_only: d.read_only,
+        range,
+    }
+}
+
 pub fn param_value_to_ros(v: &ParamValue) -> rcl_interfaces::msg::ParameterValue {
     let mut out = rcl_interfaces::msg::ParameterValue::default();
     match v {

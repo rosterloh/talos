@@ -1,5 +1,5 @@
 use super::messages::{Request, Response};
-use super::params::{ParamInfo, ParamValue};
+use super::params::{ParamDescriptor, ParamInfo, ParamRange, ParamValue};
 use super::types::{
     Durability, EndpointInfo, History, QosInfo, Reliability, logger_level_name, parse_logger_level,
 };
@@ -312,14 +312,26 @@ fn response_parameters() {
             ParamInfo {
                 name: "use_sim_time".into(),
                 value: ParamValue::Bool(false),
+                descriptor: Default::default(),
             },
             ParamInfo {
                 name: "rate".into(),
                 value: ParamValue::Double(50.0),
+                descriptor: ParamDescriptor {
+                    description: "loop rate".into(),
+                    additional_constraints: String::new(),
+                    read_only: true,
+                    range: Some(ParamRange::Double {
+                        from: 1.0,
+                        to: 100.0,
+                        step: 0.0,
+                    }),
+                },
             },
             ParamInfo {
                 name: "frames".into(),
                 value: ParamValue::StringArray(vec!["base".into(), "tool".into()]),
+                descriptor: Default::default(),
             },
         ],
     });
