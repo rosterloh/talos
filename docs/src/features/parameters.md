@@ -6,8 +6,8 @@ fully-qualified node name (for example `/talos_agent`).
 
 ## How It Works
 
-The agent acts as a parameter service *client*. For a requested node it creates
-short-lived clients to that node's standard `rcl_interfaces` parameter services:
+The agent acts as a parameter service *client*. For a requested node it uses
+clients of that node's standard `rcl_interfaces` parameter services:
 
 - `<node>/list_parameters`
 - `<node>/get_parameters`
