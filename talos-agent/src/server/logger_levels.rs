@@ -3,7 +3,7 @@ use ros_env::rcl_interfaces;
 use talos_common::protocol::messages::Response;
 use tracing::{info, warn};
 
-use super::parameters::{call_service, normalize_node_name, wait_for_service};
+use super::parameters::{call_service, normalize_node_name, service_client, wait_for_service};
 use crate::GraphHandle;
 
 /// Fetch the level of `logger` (default: the node's own logger) on `node`.
@@ -23,11 +23,10 @@ pub(super) async fn get_logger_level(
     let logger = resolve_logger(&base, logger);
 
     let service = format!("{base}/get_logger_levels");
-    let client =
-        match ros_node.create_client::<rcl_interfaces::srv::GetLoggerLevels>(service.as_str()) {
-            Ok(c) => c,
-            Err(e) => return Response::Error(format!("failed to create logger client: {e}")),
-        };
+    let client = match service_client::<rcl_interfaces::srv::GetLoggerLevels>(&ros_node, &service) {
+        Ok(c) => c,
+        Err(e) => return Response::Error(format!("failed to create logger client: {e}")),
+    };
     if !wait_for_service(&client).await {
         return Response::Error(unavailable(&base));
     }
@@ -66,11 +65,10 @@ pub(super) async fn set_logger_level(
     let logger = resolve_logger(&base, logger);
 
     let service = format!("{base}/set_logger_levels");
-    let client =
-        match ros_node.create_client::<rcl_interfaces::srv::SetLoggerLevels>(service.as_str()) {
-            Ok(c) => c,
-            Err(e) => return Response::Error(format!("failed to create logger client: {e}")),
-        };
+    let client = match service_client::<rcl_interfaces::srv::SetLoggerLevels>(&ros_node, &service) {
+        Ok(c) => c,
+        Err(e) => return Response::Error(format!("failed to create logger client: {e}")),
+    };
     if !wait_for_service(&client).await {
         return Response::Error(unavailable(&base));
     }

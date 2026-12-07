@@ -1,3 +1,6 @@
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use ros_env::rcl_interfaces;
@@ -24,12 +27,11 @@ pub(super) async fn list_parameters(node: &str, graph_handle: &GraphHandle) -> R
     };
 
     let list_service = format!("{base}/list_parameters");
-    let list_client = match ros_node
-        .create_client::<rcl_interfaces::srv::ListParameters>(list_service.as_str())
-    {
-        Ok(c) => c,
-        Err(e) => return Response::Error(format!("failed to create parameter client: {e}")),
-    };
+    let list_client =
+        match service_client::<rcl_interfaces::srv::ListParameters>(&ros_node, &list_service) {
+            Ok(c) => c,
+            Err(e) => return Response::Error(format!("failed to create parameter client: {e}")),
+        };
     if !wait_for_service(&list_client).await {
         return Response::Error(format!("parameter services for '{base}' are not available"));
     }
@@ -39,7 +41,6 @@ pub(super) async fn list_parameters(node: &str, graph_handle: &GraphHandle) -> R
         Ok(resp) => resp.result.names,
         Err(e) => return Response::Error(e),
     };
-    drop(list_client);
 
     match fetch_parameter_values(&ros_node, &base, names).await {
         Ok(parameters) => Response::Parameters {
@@ -92,7 +93,7 @@ pub(super) async fn set_parameter(
 
     let set_service = format!("{base}/set_parameters");
     let set_client =
-        match ros_node.create_client::<rcl_interfaces::srv::SetParameters>(set_service.as_str()) {
+        match service_client::<rcl_interfaces::srv::SetParameters>(&ros_node, &set_service) {
             Ok(c) => c,
             Err(e) => return Response::Error(format!("failed to create parameter client: {e}")),
         };
@@ -141,8 +142,7 @@ async fn fetch_parameter_values(
     }
 
     let get_service = format!("{base}/get_parameters");
-    let get_client = ros_node
-        .create_client::<rcl_interfaces::srv::GetParameters>(get_service.as_str())
+    let get_client = service_client::<rcl_interfaces::srv::GetParameters>(ros_node, &get_service)
         .map_err(|e| format!("failed to create parameter client: {e}"))?;
     if !wait_for_service(&get_client).await {
         return Err(format!("parameter services for '{base}' are not available"));
@@ -177,6 +177,45 @@ pub(super) fn normalize_node_name(node: &str) -> Option<String> {
     }
 }
 
+/// Service clients by service name, for the agent's current ROS node.
+struct ClientCache {
+    node: Weak<rclrs::NodeState>,
+    clients: HashMap<String, Arc<dyn Any + Send + Sync>>,
+}
+
+// shortcut: never evicts clients of nodes that left the graph; add an LRU if
+// agents talk to many short-lived nodes.
+static CLIENTS: LazyLock<Mutex<ClientCache>> = LazyLock::new(|| {
+    Mutex::new(ClientCache {
+        node: Weak::new(),
+        clients: HashMap::new(),
+    })
+});
+
+/// The client for `service`, reused across requests. A new client's first
+/// request can be lost while the server is still discovering it, and every
+/// new client restarts that discovery.
+pub(super) fn service_client<T: rosidl_runtime_rs::Service>(
+    node: &rclrs::Node,
+    service: &str,
+) -> Result<rclrs::Client<T>, rclrs::RclrsError> {
+    let mut cache = CLIENTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !Weak::ptr_eq(&cache.node, &Arc::downgrade(node)) {
+        cache.node = Arc::downgrade(node);
+        cache.clients.clear();
+    }
+    if let Some(client) = cache
+        .clients
+        .get(service)
+        .and_then(|c| Arc::clone(c).downcast::<rclrs::ClientState<T>>().ok())
+    {
+        return Ok(client);
+    }
+    let client = node.create_client::<T>(service)?;
+    cache.clients.insert(service.to_string(), client.clone());
+    Ok(client)
+}
+
 /// Wait until a service server is available for `client`, bounded by
 /// [`PARAM_SERVICE_WAIT`].
 pub(super) async fn wait_for_service<T: rosidl_runtime_rs::Service>(
@@ -205,5 +244,28 @@ pub(super) async fn call_service<T: rosidl_runtime_rs::Service>(
         Ok(Ok(resp)) => Ok(resp),
         Ok(Err(_)) => Err("service response was dropped".into()),
         Err(_) => Err("service call timed out".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rclrs::CreateBasicExecutor;
+
+    use super::*;
+
+    #[test]
+    fn service_clients_are_reused_per_node() {
+        type Get = rcl_interfaces::srv::GetParameters;
+        let context = rclrs::Context::default_from_env().expect("rclrs context");
+        let executor = context.create_basic_executor();
+        let node = executor.create_node("talos_client_cache_test").unwrap();
+
+        let a = service_client::<Get>(&node, "/n/get_parameters").unwrap();
+        let b = service_client::<Get>(&node, "/n/get_parameters").unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+
+        let other = executor.create_node("talos_client_cache_test_2").unwrap();
+        let c = service_client::<Get>(&other, "/n/get_parameters").unwrap();
+        assert!(!Arc::ptr_eq(&a, &c), "a new node gets new clients");
     }
 }
