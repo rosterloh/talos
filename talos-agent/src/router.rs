@@ -58,6 +58,8 @@ const DEFAULT_RATE_TOLERANCE_PCT: f64 = 10.0;
 struct ClientEntry {
     subscriptions: HashSet<String>,
     tx: mpsc::Sender<Response>,
+    /// Frames dropped per topic because this client's queue was full.
+    dropped: HashMap<String, u64>,
 }
 
 impl TopicRouter {
@@ -81,6 +83,7 @@ impl TopicRouter {
             ClientEntry {
                 subscriptions: HashSet::new(),
                 tx,
+                dropped: HashMap::new(),
             },
         );
         (id, rx)
@@ -111,8 +114,8 @@ impl TopicRouter {
 
     /// Route a `TopicData` response to all subscribed clients.
     ///
-    /// Non-`TopicData` responses are silently ignored, as are frames for
-    /// clients whose queue is full.
+    /// Non-`TopicData` responses are ignored. A frame for a client whose queue
+    /// is full is dropped and counted (see [`record_drop`](Self::record_drop)).
     pub fn route(&mut self, response: &Response) {
         if let Response::TopicData {
             topic, stamp, data, ..
@@ -126,9 +129,12 @@ impl TopicRouter {
                 counter.latency_samples += 1;
             }
 
-            for entry in self.clients.values() {
-                if entry.subscriptions.contains(topic.as_str()) {
-                    let _ = entry.tx.try_send(response.clone());
+            for entry in self.clients.values_mut() {
+                if entry.subscriptions.contains(topic.as_str())
+                    && let Err(mpsc::error::TrySendError::Full(_)) =
+                        entry.tx.try_send(response.clone())
+                {
+                    *entry.dropped.entry(topic.clone()).or_default() += 1;
                 }
             }
         }
@@ -183,8 +189,18 @@ impl TopicRouter {
         }
     }
 
-    /// Smoothed stats for every topic seen so far, sorted by topic.
-    pub fn topic_stats(&self) -> Vec<TopicStats> {
+    /// Count a frame for `topic` that `id` lost after the router handed it
+    /// over, e.g. in a full QUIC stream queue.
+    pub fn record_drop(&mut self, id: ClientId, topic: &str) {
+        if let Some(entry) = self.clients.get_mut(&id) {
+            *entry.dropped.entry(topic.to_string()).or_default() += 1;
+        }
+    }
+
+    /// Smoothed stats for every topic seen so far, sorted by topic, with the
+    /// frames dropped for client `id`.
+    pub fn topic_stats(&self, id: ClientId) -> Vec<TopicStats> {
+        let dropped = self.clients.get(&id).map(|e| &e.dropped);
         let mut stats: Vec<TopicStats> = self
             .stats
             .iter()
@@ -196,6 +212,7 @@ impl TopicRouter {
                 latency_ms: c.latency_ms,
                 expected_hz: c.expected.map(|(hz, _)| hz),
                 status: c.expected.map(|(hz, tol)| rate_status(c, hz, tol)),
+                dropped: dropped.and_then(|d| d.get(topic)).copied().unwrap_or(0),
             })
             .collect();
         stats.sort_by(|a, b| a.topic.cmp(&b.topic));
@@ -271,7 +288,7 @@ mod tests {
         }
         router.tick_stats(start + Duration::from_secs(2));
 
-        let stats = router.topic_stats();
+        let stats = router.topic_stats(0);
         assert_eq!(stats.len(), 1);
         assert!((stats[0].rate_hz - 10.0).abs() < 1e-9);
         assert!((stats[0].bandwidth_bps - 1000.0).abs() < 1e-9);
@@ -287,7 +304,7 @@ mod tests {
         }
         router.tick_stats(start + Duration::from_secs(1));
         router.tick_stats(start + Duration::from_secs(2));
-        assert!((router.topic_stats()[0].rate_hz - 7.0).abs() < 1e-9);
+        assert!((router.topic_stats(0)[0].rate_hz - 7.0).abs() < 1e-9);
     }
 
     #[test]
@@ -302,7 +319,7 @@ mod tests {
         router.route(&data("/imu", stamp, DynValue::Bool(true)));
         router.tick_stats(Instant::now());
 
-        let latency = router.topic_stats()[0].latency_ms.unwrap();
+        let latency = router.topic_stats(0)[0].latency_ms.unwrap();
         assert!((250.0..1000.0).contains(&latency), "{latency}");
     }
 
@@ -312,7 +329,7 @@ mod tests {
         router.set_expected_rate("/scan", 10.0, None);
         let start = router.window_start;
         router.tick_stats(start + Duration::from_secs(1));
-        let status = |r: &TopicRouter| r.topic_stats()[0].status;
+        let status = |r: &TopicRouter| r.topic_stats(0)[0].status;
         assert_eq!(status(&router), Some(TopicStatus::Stale));
 
         for _ in 0..10 {
@@ -320,7 +337,7 @@ mod tests {
         }
         router.tick_stats(start + Duration::from_secs(2));
         assert_eq!(status(&router), Some(TopicStatus::Ok));
-        assert_eq!(router.topic_stats()[0].expected_hz, Some(10.0));
+        assert_eq!(router.topic_stats(0)[0].expected_hz, Some(10.0));
 
         for _ in 0..5 {
             router.route(&data("/scan", NO_STAMP, DynValue::Bool(true)));
@@ -340,7 +357,7 @@ mod tests {
         router.route(&data("/map", NO_STAMP, DynValue::Bool(true)));
         router.tick_stats(start + Duration::from_secs(4));
         router.tick_stats(start + Duration::from_secs(5));
-        assert_eq!(router.topic_stats()[0].status, Some(TopicStatus::Ok));
+        assert_eq!(router.topic_stats(0)[0].status, Some(TopicStatus::Ok));
     }
 
     #[test]
@@ -362,5 +379,11 @@ mod tests {
             queued += 1;
         }
         assert_eq!(queued, CLIENT_QUEUE_CAPACITY);
+
+        router.record_drop(id, "/t");
+        router.tick_stats(Instant::now());
+        assert_eq!(router.topic_stats(id)[0].dropped, 11);
+        // Another client sees only its own drops.
+        assert_eq!(router.topic_stats(id + 1)[0].dropped, 0);
     }
 }

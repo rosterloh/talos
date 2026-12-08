@@ -67,6 +67,10 @@ smooths the result with an exponential moving average. `GetTopicStats` returns:
 - **Latency**: agent receive time minus `header.stamp`, for stamped types.
   This uses the agent's wall clock, so it has no meaning under simulated time.
 
+- **Dropped**: frames of the topic the agent dropped for the requesting client
+  because its queue was full, since it connected. Zero means the client saw
+  every frame; a gap with zero dropped is the publisher going quiet.
+
 These numbers come from the agent rather than from frames a client receives.
 A client that falls behind has frames dropped by the agent, but the stats stay
 accurate. The TUI polls the stats every second and shows them in the topic list

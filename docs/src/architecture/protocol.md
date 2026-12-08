@@ -44,7 +44,7 @@ The agent replies with `Response` values:
 - `ParameterSet { node, name, successful, reason }`
 - `Ok`
 - `Error`
-- `TopicStats` (list of `{ topic, rate_hz, bandwidth_bps, latency_ms }`)
+- `TopicStats` (list of `{ topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped }`; `dropped` counts frames lost for the requesting client)
 - `TopicEndpoints { topic, publishers, subscribers }`. Each endpoint has its
   node, type and QoS (reliability, durability, history, deadline).
 - `LoggerLevel { node, logger, level }`
