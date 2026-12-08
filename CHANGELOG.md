@@ -43,6 +43,9 @@ those entries into the versioned section when a release is created.
   between joints when a telemetry array contains an invalid element.
 - Preserve parameter errors after refresh, block duplicate pending commands,
   and report unknown outcomes when a connection is lost during a request.
+- Reuse parameter and logger-level service clients instead of creating one per
+  request, so a request is less likely to be lost or time out while DDS
+  discovery of a new client is still running.
 
 ### Security
 

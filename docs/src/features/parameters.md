@@ -6,14 +6,16 @@ fully-qualified node name (for example `/talos_agent`).
 
 ## How It Works
 
-The agent acts as a parameter service *client*. For a requested node it creates
-short-lived clients to that node's standard `rcl_interfaces` parameter services:
+The agent acts as a parameter service *client*. For a requested node it uses
+clients of that node's standard `rcl_interfaces` parameter services:
 
 - `<node>/list_parameters`
 - `<node>/get_parameters`
 - `<node>/set_parameters`
 
 These clients are serviced by the bridge node's spinning executor. The agent
+creates each one on first use and reuses it afterwards: a new DDS client can
+lose its first request while the target node is still discovering it. The agent
 waits briefly for the target services to become available, forwards the call,
 and converts the result into transport-agnostic protocol types so clients need
 no ROS 2 message definitions.
