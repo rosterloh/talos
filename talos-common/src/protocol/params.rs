@@ -234,11 +234,85 @@ fn write_seq<T: fmt::Display>(f: &mut fmt::Formatter<'_>, items: &[T]) -> fmt::R
 pub struct ParamInfo {
     pub name: String,
     pub value: ParamValue,
+    pub descriptor: ParamDescriptor,
+}
+
+/// What the node declares about a parameter (`rcl_interfaces/msg/ParameterDescriptor`).
+/// Default (empty) when the node could not be asked.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ParamDescriptor {
+    pub description: String,
+    /// Plain-English constraints that `range` cannot express.
+    pub additional_constraints: String,
+    pub read_only: bool,
+    pub range: Option<ParamRange>,
+}
+
+/// Allowed values of a numeric parameter. A step of zero means any value in
+/// the range.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ParamRange {
+    Integer { from: i64, to: i64, step: u64 },
+    Double { from: f64, to: f64, step: f64 },
+}
+
+impl fmt::Display for ParamRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            ParamRange::Integer { from, to, step } if step > 0 => {
+                write!(f, "[{from}, {to}] step {step}")
+            }
+            ParamRange::Integer { from, to, .. } => write!(f, "[{from}, {to}]"),
+            ParamRange::Double { from, to, step } if step > 0.0 => {
+                write!(f, "[{from}, {to}] step {step}")
+            }
+            ParamRange::Double { from, to, .. } => write!(f, "[{from}, {to}]"),
+        }
+    }
+}
+
+impl fmt::Display for ParamDescriptor {
+    /// Range, read-only flag and constraints, e.g. `[0, 100] step 5, read-only`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if let Some(range) = &self.range {
+            parts.push(range.to_string());
+        }
+        if self.read_only {
+            parts.push("read-only".into());
+        }
+        if !self.additional_constraints.is_empty() {
+            parts.push(self.additional_constraints.clone());
+        }
+        write!(f, "{}", parts.join(", "))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_display_lists_constraints() {
+        let d = ParamDescriptor {
+            description: "ignored".into(),
+            additional_constraints: "even only".into(),
+            read_only: true,
+            range: Some(ParamRange::Integer {
+                from: 0,
+                to: 100,
+                step: 2,
+            }),
+        };
+        assert_eq!(d.to_string(), "[0, 100] step 2, read-only, even only");
+        let any_step = ParamRange::Double {
+            from: 0.5,
+            to: 1.5,
+            step: 0.0,
+        };
+        assert_eq!(any_step.to_string(), "[0.5, 1.5]");
+        assert_eq!(ParamDescriptor::default().to_string(), "");
+    }
 
     #[test]
     fn param_value_all_variants_round_trip() {
@@ -257,6 +331,7 @@ mod tests {
             let info = ParamInfo {
                 name: "p".into(),
                 value,
+                descriptor: Default::default(),
             };
             let bytes = crate::protocol::codec::to_vec(&info).expect("serialize param");
             let decoded: ParamInfo =

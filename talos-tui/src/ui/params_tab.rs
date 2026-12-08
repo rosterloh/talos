@@ -100,11 +100,17 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
         ])
         .areas(inner);
         if let Some(p) = params.get(state.param_selected) {
-            f.render_widget(
-                Paragraph::new(format!("({}) {}", p.value.type_name(), p.name)),
-                name,
-            );
-            f.render_widget(Paragraph::new(format!("Current: {}", p.value)), current);
+            let mut title = format!("({}) {}", p.value.type_name(), p.name);
+            if !p.descriptor.description.is_empty() {
+                title.push_str(&format!(" - {}", p.descriptor.description));
+            }
+            f.render_widget(Paragraph::new(title), name);
+            let mut now = format!("Current: {}", p.value);
+            let constraints = p.descriptor.to_string();
+            if !constraints.is_empty() {
+                now.push_str(&format!("  [{constraints}]"));
+            }
+            f.render_widget(Paragraph::new(now), current);
         }
         let mut spans = vec![Span::styled("New: ", style::FOCUS)];
         spans.extend(super::input_spans(&state.param_input, style::PRIMARY));

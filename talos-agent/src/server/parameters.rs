@@ -10,7 +10,7 @@ use talos_common::protocol::types::{ParamInfo, ParamValue};
 use tracing::{info, warn};
 
 use crate::GraphHandle;
-use crate::conversions::{param_value_from_ros, param_value_to_ros};
+use crate::conversions::{param_descriptor_from_ros, param_value_from_ros, param_value_to_ros};
 
 const PARAM_SERVICE_WAIT: Duration = Duration::from_secs(5);
 const PARAM_CALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -131,7 +131,8 @@ pub(super) async fn set_parameter(
     }
 }
 
-/// Call `<node>/get_parameters` for `names` and pair each name with its value.
+/// Call `<node>/get_parameters` and `<node>/describe_parameters` for `names`
+/// and pair each name with its value and descriptor.
 async fn fetch_parameter_values(
     ros_node: &rclrs::Node,
     base: &str,
@@ -153,14 +154,42 @@ async fn fetch_parameter_values(
     };
     let resp = call_service(&get_client, get_req).await?;
 
+    // Descriptors only inform the user; values are still worth showing without them.
+    let descriptors = describe_parameters(ros_node, base, names.clone())
+        .await
+        .unwrap_or_else(|e| {
+            warn!(node = %base, "describe_parameters failed: {e}");
+            Vec::new()
+        });
+
     Ok(names
         .into_iter()
         .zip(resp.values.iter())
-        .map(|(name, value)| ParamInfo {
+        .enumerate()
+        .map(|(i, (name, value))| ParamInfo {
             name,
             value: param_value_from_ros(value),
+            descriptor: descriptors
+                .get(i)
+                .map(param_descriptor_from_ros)
+                .unwrap_or_default(),
         })
         .collect())
+}
+
+async fn describe_parameters(
+    ros_node: &rclrs::Node,
+    base: &str,
+    names: Vec<String>,
+) -> Result<Vec<rcl_interfaces::msg::ParameterDescriptor>, String> {
+    let service = format!("{base}/describe_parameters");
+    let client = service_client::<rcl_interfaces::srv::DescribeParameters>(ros_node, &service)
+        .map_err(|e| format!("failed to create parameter client: {e}"))?;
+    if !wait_for_service(&client).await {
+        return Err(format!("'{service}' is not available"));
+    }
+    let req = rcl_interfaces::srv::DescribeParameters_Request { names };
+    Ok(call_service(&client, req).await?.descriptors)
 }
 
 /// Normalise a node name to a fully-qualified, absolute name (leading `/`,

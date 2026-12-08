@@ -20,6 +20,9 @@ those entries into the versioned section when a release is created.
 - Topic stats count the frames the agent dropped for your client because it
   fell behind, so a gap no longer looks like a quiet topic. Shown in the TUI
   detail pane and `talos-cli hz`. Adds `dropped` to `TopicStats`.
+- Parameters carry their descriptor (description, read-only flag, range and
+  constraints) from `describe_parameters`, shown by `talos-cli get-param`, its
+  JSON output and the TUI edit footer. Adds `descriptor` to `ParamInfo`.
 
 ### Changed
 

@@ -161,6 +161,7 @@ mod tests {
             parameters: vec![ParamInfo {
                 name: "gain".into(),
                 value: ParamValue::Double(1.0),
+                descriptor: Default::default(),
             }],
             ..Default::default()
         };
@@ -201,6 +202,7 @@ mod tests {
             parameters: vec![ParamInfo {
                 name: "gain".into(),
                 value: ParamValue::Integer(1),
+                descriptor: Default::default(),
             }],
             ..Default::default()
         };
@@ -231,6 +233,7 @@ mod tests {
             parameters: vec![ParamInfo {
                 name: "answer".into(),
                 value: ParamValue::String("42".into()),
+                descriptor: Default::default(),
             }],
             editing_param: true,
             param_input: "42".to_string().into(),
