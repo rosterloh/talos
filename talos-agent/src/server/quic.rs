@@ -133,7 +133,7 @@ pub async fn handle_quic_client(
                     }
                     Some(Ok(other)) => {
                         let response =
-                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router).await;
+                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router, client_id).await;
                         let _ = control_tx.send(response).await;
                     }
                     Some(Err(e)) => {
@@ -149,10 +149,15 @@ pub async fn handle_quic_client(
             data = data_rx.recv() => {
                 if let Some(Response::TopicData { topic, stamp, data, .. }) = data
                     && let Some(tx) = topic_streams.get(&topic)
-                    && let Err(TrySendError::Closed(_)) = tx.try_send(TopicFrame { stamp, data })
                 {
-                    // A full queue drops the frame; a closed one means the stream failed.
-                    topic_streams.remove(&topic);
+                    match tx.try_send(TopicFrame { stamp, data }) {
+                        Ok(()) => {}
+                        Err(TrySendError::Full(_)) => router.lock().await.record_drop(client_id, &topic),
+                        // The stream failed.
+                        Err(TrySendError::Closed(_)) => {
+                            topic_streams.remove(&topic);
+                        }
+                    }
                 }
             }
         }

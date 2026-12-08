@@ -50,6 +50,9 @@ fn format_stats(s: &TopicStats) -> String {
     if let (Some(hz), Some(status)) = (s.expected_hz, s.status) {
         line.push_str(&format!("  expected: {hz} Hz {}", status.label()));
     }
+    if s.dropped > 0 {
+        line.push_str(&format!("  dropped: {}", s.dropped));
+    }
     line
 }
 
@@ -67,6 +70,7 @@ mod tests {
             latency_ms: None,
             expected_hz: None,
             status: None,
+            dropped: 0,
         };
         assert_eq!(
             format_stats(&s),
@@ -83,7 +87,8 @@ mod tests {
             latency_ms: None,
             expected_hz: Some(10.0),
             status: Some(TopicStatus::OutOfRange),
+            dropped: 3,
         };
-        assert!(format_stats(&s).ends_with("expected: 10 Hz OUT OF RANGE"));
+        assert!(format_stats(&s).ends_with("expected: 10 Hz OUT OF RANGE  dropped: 3"));
     }
 }

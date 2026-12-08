@@ -17,6 +17,9 @@ those entries into the versioned section when a release is created.
 - Optional `expected_hz` / `rate_tolerance_pct` per subscription. Topic stats
   then report OK, OUT OF RANGE or STALE, shown in the TUI and `talos-cli hz`.
   Adds fields to `TopicStats`, so agent and clients must be upgraded together.
+- Topic stats count the frames the agent dropped for your client because it
+  fell behind, so a gap no longer looks like a quiet topic. Shown in the TUI
+  detail pane and `talos-cli hz`. Adds `dropped` to `TopicStats`.
 
 ### Changed
 

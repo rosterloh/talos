@@ -90,6 +90,12 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
             stats.rate_hz,
             format_bandwidth(stats.bandwidth_bps)
         )));
+        if stats.dropped > 0 {
+            summary.push(Line::styled(
+                format!("Dropped {} (talos fell behind)", stats.dropped),
+                style::ERROR,
+            ));
+        }
         if let (Some(hz), Some(status)) = (stats.expected_hz, stats.status) {
             summary.push(Line::styled(
                 format!("Expected {hz} Hz: {}", status.label()),
@@ -318,10 +324,12 @@ pub(crate) mod tests {
                 latency_ms: Some(3.5),
                 expected_hz: None,
                 status: None,
+                dropped: 7,
             }]);
         }
 
         let screen = render(&state);
+        assert!(screen.contains("Dropped 7"), "{screen}");
         assert!(
             screen
                 .lines()
