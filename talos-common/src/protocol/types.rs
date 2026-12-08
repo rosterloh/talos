@@ -108,6 +108,9 @@ pub struct TopicStats {
     pub expected_hz: Option<f64>,
     /// Rate health against `expected_hz`; `None` when no rate is expected.
     pub status: Option<TopicStatus>,
+    /// Frames of this topic the agent dropped for the requesting client
+    /// because it fell behind, since it connected.
+    pub dropped: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

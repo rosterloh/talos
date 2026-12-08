@@ -44,8 +44,9 @@ rate: 10.00 Hz  bandwidth: 11.3 KB/s  latency: 4.2 ms
 
 The numbers are measured by the agent (see
 [Topic Observation](../features/topic-observation.md#rates)), so the topic must
-be in the agent's `[[subscriptions]]`. Without `--duration` it runs until
-interrupted.
+be in the agent's `[[subscriptions]]`. A `dropped: N` suffix appears once the
+agent has dropped frames of the topic for this client. Without `--duration` it
+runs until interrupted.
 
 ## Parameters
 
@@ -90,7 +91,7 @@ tools such as `jq`:
 | `list-nodes` | one array of `{name, namespace, publishers, subscribers, services}` |
 | `list-params`, `get-param` | one array of `{name, type, value, description, read_only, range}` |
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
-| `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status}` object per line per second |
+| `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped}` object per line per second |
 
 `set-param` ignores `--json`; errors still go to stderr with a non-zero exit.
 

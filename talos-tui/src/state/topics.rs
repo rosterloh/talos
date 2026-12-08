@@ -490,6 +490,7 @@ mod tests {
             latency_ms: None,
             expected_hz: None,
             status: None,
+            dropped: 0,
         }]);
         let topic = &state.topics["/scan"];
         let (_, at) = topic.stats.as_ref().unwrap();

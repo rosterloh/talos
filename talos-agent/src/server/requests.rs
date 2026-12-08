@@ -45,9 +45,17 @@ pub(super) async fn handle_request(
                 topics: topics.clone(),
             })
         }
-        other => {
-            Some(handle_control_request(other, config, joint_publisher, graph_handle, router).await)
-        }
+        other => Some(
+            handle_control_request(
+                other,
+                config,
+                joint_publisher,
+                graph_handle,
+                router,
+                client_id,
+            )
+            .await,
+        ),
     }
 }
 
@@ -57,9 +65,10 @@ pub(super) async fn handle_control_request(
     joint_publisher: &JointPublisher,
     graph_handle: &GraphHandle,
     router: &RouterHandle,
+    client_id: ClientId,
 ) -> Response {
     match request {
-        Request::GetTopicStats => Response::TopicStats(router.lock().await.topic_stats()),
+        Request::GetTopicStats => Response::TopicStats(router.lock().await.topic_stats(client_id)),
         Request::GetTopicEndpoints { topic } => topic_endpoints(topic, graph_handle).await,
         Request::ListTopics => list_topics(config, graph_handle).await,
         Request::ListNodes => list_nodes(graph_handle).await,
