@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use talos_common::error::Error;
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::session::ProtocolClient;
 use talos_common::session::uds::UdsProtocolClient;
@@ -40,6 +41,7 @@ pub async fn run(
                         info!(path = %socket_path, "connected to agent via UDS");
                         connect_and_run(client, &state, &mut cmd_rx).await
                     }
+                    Err(e) if stop_on_mismatch(&e, &state) => return,
                     Err(e) => Err(format!("UDS connect failed: {e}")),
                 }
             }
@@ -55,6 +57,7 @@ pub async fn run(
                         info!(addr = %addr, "connected to agent via QUIC");
                         connect_and_run(client, &state, &mut cmd_rx).await
                     }
+                    Err(e) if stop_on_mismatch(&e, &state) => return,
                     Err(e) => Err(format!("QUIC connect failed: {e}")),
                 }
             }
@@ -82,6 +85,16 @@ pub async fn run(
         tokio::time::sleep(Duration::from_secs(2)).await;
         info!("reconnecting...");
     }
+}
+
+/// A protocol version mismatch won't fix itself, so show it and stop reconnecting.
+fn stop_on_mismatch(e: &Error, state: &Mutex<AppState>) -> bool {
+    if !matches!(e, Error::ProtocolMismatch { .. }) {
+        return false;
+    }
+    warn!("{e}");
+    state.lock().unwrap().connect_error = Some(e.to_string());
+    true
 }
 
 /// Run the protocol session for one connection lifetime.

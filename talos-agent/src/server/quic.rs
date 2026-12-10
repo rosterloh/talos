@@ -6,6 +6,7 @@ use serde::Serialize;
 use talos_common::config::AgentConfig;
 use talos_common::error::Error;
 use talos_common::protocol::codec::{BincodeCodec, MAX_FRAME_SIZE};
+use talos_common::protocol::hello::agent_handshake;
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::protocol::types::{StreamHeader, TopicFrame, TopicSub};
 use tokio::sync::mpsc;
@@ -64,17 +65,22 @@ pub async fn handle_quic_client(
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
 ) {
-    let (client_id, mut data_rx) = router.lock().await.register();
-
     // Client opens the first bidirectional stream for control messages.
-    let (send, recv) = match connection.accept_bi().await {
+    let (mut send, mut recv) = match connection.accept_bi().await {
         Ok(s) => s,
         Err(e) => {
             error!("QUIC: failed to accept control stream: {e}");
-            router.lock().await.deregister(client_id);
             return;
         }
     };
+    if let Err(e) = agent_handshake(&mut recv, &mut send).await {
+        warn!("rejecting QUIC client: {e}");
+        // Let our Hello reach the client before the connection drops.
+        let _ = send.finish();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), send.stopped()).await;
+        return;
+    }
+    let (client_id, mut data_rx) = router.lock().await.register();
 
     let mut control_tx = FramedWrite::new(send, BincodeCodec::<Response>::new());
     let mut control_rx = FramedRead::new(recv, BincodeCodec::<Request>::new());

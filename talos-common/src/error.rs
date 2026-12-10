@@ -17,6 +17,12 @@ pub enum Error {
     #[error("config error: {0}")]
     Config(String),
 
+    #[error("agent speaks protocol {agent}, this client speaks {client}")]
+    ProtocolMismatch { agent: u16, client: u16 },
+
+    #[error("protocol handshake failed: {0}")]
+    Handshake(String),
+
     #[error("urdf parse error: {0}")]
     Urdf(String),
 }

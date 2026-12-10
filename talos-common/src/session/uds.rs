@@ -9,6 +9,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::error::Error;
 use crate::protocol::codec::BincodeCodec;
+use crate::protocol::hello::client_handshake;
 use crate::protocol::messages::{Request, Response};
 use crate::protocol::types::{TopicFrame, TopicSub};
 
@@ -31,7 +32,8 @@ impl UdsProtocolClient {
     /// Connect to the agent at `socket_path` and return a ready client.
     pub async fn connect(socket_path: &str) -> Result<Self, Error> {
         let stream = UnixStream::connect(socket_path).await?;
-        let (read_half, write_half) = stream.into_split();
+        let (mut read_half, mut write_half) = stream.into_split();
+        client_handshake(&mut read_half, &mut write_half).await?;
         Ok(Self {
             reader: FramedRead::new(read_half, BincodeCodec::new()),
             writer: FramedWrite::new(write_half, BincodeCodec::new()),
@@ -189,6 +191,7 @@ mod tests {
     use tokio_util::codec::{FramedRead, FramedWrite};
 
     use crate::protocol::codec::BincodeCodec;
+    use crate::protocol::hello::agent_handshake;
     use crate::protocol::messages::{Request, Response};
     use crate::protocol::types::{DynValue, Timestamp, TopicInfo, TopicSub};
 
@@ -200,7 +203,8 @@ mod tests {
         let listener = UnixListener::bind(&socket_path).unwrap();
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
-            let (r, w) = stream.into_split();
+            let (mut r, mut w) = stream.into_split();
+            agent_handshake(&mut r, &mut w).await.unwrap();
             let mut reader = FramedRead::new(r, BincodeCodec::<Request>::new());
             let mut writer = FramedWrite::new(w, BincodeCodec::<Response>::new());
 

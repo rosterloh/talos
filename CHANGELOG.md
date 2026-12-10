@@ -9,6 +9,12 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- Protocol version handshake: client and agent exchange a `Hello` frame on
+  connect, over UDS and QUIC. A client and agent on different protocol
+  versions now fail with "agent speaks protocol N, this client speaks M"
+  instead of misdecoding frames; the TUI shows it and stops reconnecting.
+  Agent and clients must be upgraded together.
+
 - Early 3D URDF viewer: `talos-urdf`, a renderer-agnostic crate for URDF
   forward kinematics by joint name and primitive geometry, and `talos-viewer`,
   a Slint app that renders it with wgpu and drives joints with sliders. Meshes
