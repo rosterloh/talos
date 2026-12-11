@@ -14,6 +14,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::error::Error;
 use crate::protocol::codec::BincodeCodec;
+use crate::protocol::hello::client_handshake;
 use crate::protocol::messages::{Request, Response};
 use crate::protocol::types::{StreamHeader, TopicFrame, TopicSub};
 use crate::transport::quic::QuicTransport;
@@ -42,10 +43,11 @@ impl QuicProtocolClient {
         let connection = QuicTransport::connect(addr).await?;
 
         // Open the bidirectional control stream (stream 0)
-        let (send, recv) = connection
+        let (mut send, mut recv) = connection
             .open_bi()
             .await
             .map_err(|e| Error::Config(format!("failed to open QUIC control stream: {e}")))?;
+        client_handshake(&mut recv, &mut send).await?;
 
         let control_tx = FramedWrite::new(send, BincodeCodec::new());
         let control_rx = FramedRead::new(recv, BincodeCodec::new());

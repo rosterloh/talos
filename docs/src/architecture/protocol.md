@@ -11,6 +11,24 @@ Control messages use a four-byte big-endian length prefix followed by a
 bincode-encoded payload. The codec is implemented around Tokio async I/O and is
 used by both UDS and QUIC control paths.
 
+## Version handshake
+
+Before any `Request`, the client sends a `Hello { version, release }` frame,
+using the same framing, and the agent answers with its own. On QUIC this is the
+first exchange on the control stream. `version` is `PROTOCOL_VERSION` from
+`talos_common::protocol::hello`; `release` is the crate version, for logs.
+`Hello` sits outside the `Request`/`Response` enums so its encoding never
+changes with them.
+
+If the versions differ, the agent logs a warning and closes the connection
+after sending its `Hello`, and the client fails with "agent speaks protocol N,
+this client speaks M". The TUI shows that in its header and stops reconnecting.
+An agent too old to send a `Hello` just closes the connection, and the client
+says so.
+
+Bump `PROTOCOL_VERSION` whenever a change under `protocol/` alters the wire
+encoding.
+
 ## Requests
 
 Clients send `Request` values:

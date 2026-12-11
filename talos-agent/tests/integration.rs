@@ -912,7 +912,10 @@ async fn quic_stalled_topic_stream_does_not_block_control() {
 
     // Raw client that never accepts its data streams.
     let conn = QuicTransport::connect(addr).await.unwrap();
-    let (send, recv) = conn.open_bi().await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    talos_common::protocol::hello::client_handshake(&mut recv, &mut send)
+        .await
+        .unwrap();
     let mut tx = FramedWrite::new(send, BincodeCodec::<Request>::new());
     let mut rx = FramedRead::new(recv, BincodeCodec::<Response>::new());
     tx.send(Request::Subscribe {
@@ -1046,4 +1049,32 @@ async fn uds_topic_endpoints_report_live_qos() {
             .incompatibility_with(&subscribers[0].qos)
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn uds_agent_answers_and_drops_a_client_on_another_protocol_version() {
+    use talos_common::protocol::codec::{from_slice, to_vec};
+    use talos_common::protocol::hello::{Hello, PROTOCOL_VERSION};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hello.sock").to_string_lossy().into_owned();
+    spawn_uds_server(test_config_uds(&path)).await;
+
+    let mut stream = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let hello = to_vec(&Hello {
+        version: PROTOCOL_VERSION + 1,
+        release: "9.9.9".into(),
+    })
+    .unwrap();
+    stream.write_u32(hello.len() as u32).await.unwrap();
+    stream.write_all(&hello).await.unwrap();
+
+    let len = stream.read_u32().await.unwrap() as usize;
+    let mut buf = vec![0; len];
+    stream.read_exact(&mut buf).await.unwrap();
+    let agent: Hello = from_slice(&buf).unwrap();
+    assert_eq!(agent.version, PROTOCOL_VERSION);
+    // The agent then closes the connection.
+    assert_eq!(stream.read(&mut [0; 1]).await.unwrap(), 0);
 }

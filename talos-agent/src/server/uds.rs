@@ -4,6 +4,7 @@ use futures_util::{SinkExt, StreamExt};
 use talos_common::config::AgentConfig;
 use talos_common::error::Error;
 use talos_common::protocol::codec::BincodeCodec;
+use talos_common::protocol::hello::agent_handshake;
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::transport::uds::UdsTransport;
 use talos_common::transport::{TransportConfig, TransportServer};
@@ -51,12 +52,16 @@ pub async fn run(
 }
 
 async fn handle_uds_connection(
-    conn: talos_common::transport::Connection<UdsTransport>,
+    mut conn: talos_common::transport::Connection<UdsTransport>,
     config: Arc<AgentConfig>,
     router: RouterHandle,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
 ) {
+    if let Err(e) = agent_handshake(&mut conn.reader, &mut conn.writer).await {
+        warn!("rejecting UDS client: {e}");
+        return;
+    }
     let (client_id, mut data_rx) = router.lock().await.register();
 
     let mut reader = FramedRead::new(conn.reader, BincodeCodec::<Request>::new());

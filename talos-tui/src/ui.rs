@@ -41,10 +41,10 @@ pub fn draw(f: &mut Frame, state: &AppState) {
         },
     );
     if header.height > 1 {
-        let connection = if state.connected {
-            "connected"
-        } else {
-            "disconnected"
+        let connection = match (&state.connect_error, state.connected) {
+            (Some(e), _) => format!("disconnected: {e}"),
+            (None, true) => "connected".into(),
+            (None, false) => "disconnected".into(),
         };
         let transport = state
             .transport_type

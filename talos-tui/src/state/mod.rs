@@ -82,6 +82,8 @@ pub struct AppState {
     pub active_tab: Tab,
     pub active_pane: Pane,
     pub connected: bool,
+    /// Why the client gave up connecting (e.g. a protocol version mismatch).
+    pub connect_error: Option<String>,
     /// Set when connected; drives the transport-type indicator in the status bar.
     pub transport_type: Option<TransportType>,
     pub show_help: bool,
@@ -170,6 +172,7 @@ impl Default for AppState {
             active_tab: Tab::Topics,
             active_pane: Pane::Left,
             connected: false,
+            connect_error: None,
             transport_type: None,
             show_help: false,
             filter_prompt: None,
