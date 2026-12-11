@@ -36,13 +36,16 @@ pub async fn run(
                         {
                             let mut s = state.lock().unwrap();
                             s.connected = true;
+                            s.connect_error = None;
                             s.transport_type = Some(TransportType::Uds);
                         }
                         info!(path = %socket_path, "connected to agent via UDS");
                         connect_and_run(client, &state, &mut cmd_rx).await
                     }
-                    Err(e) if stop_on_mismatch(&e, &state) => return,
-                    Err(e) => Err(format!("UDS connect failed: {e}")),
+                    Err(e) => Err(format!(
+                        "UDS connect failed: {}",
+                        note_handshake_error(e, &state)
+                    )),
                 }
             }
             #[cfg(feature = "quic")]
@@ -52,13 +55,16 @@ pub async fn run(
                         {
                             let mut s = state.lock().unwrap();
                             s.connected = true;
+                            s.connect_error = None;
                             s.transport_type = Some(TransportType::Quic);
                         }
                         info!(addr = %addr, "connected to agent via QUIC");
                         connect_and_run(client, &state, &mut cmd_rx).await
                     }
-                    Err(e) if stop_on_mismatch(&e, &state) => return,
-                    Err(e) => Err(format!("QUIC connect failed: {e}")),
+                    Err(e) => Err(format!(
+                        "QUIC connect failed: {}",
+                        note_handshake_error(e, &state)
+                    )),
                 }
             }
         };
@@ -87,14 +93,13 @@ pub async fn run(
     }
 }
 
-/// A protocol version mismatch won't fix itself, so show it and stop reconnecting.
-fn stop_on_mismatch(e: &Error, state: &Mutex<AppState>) -> bool {
-    if !matches!(e, Error::ProtocolMismatch { .. }) {
-        return false;
+/// Show a version mismatch or failed handshake in the header until a connect
+/// succeeds; reconnecting continues, so upgrading the agent recovers.
+fn note_handshake_error(e: Error, state: &Mutex<AppState>) -> Error {
+    if matches!(e, Error::ProtocolMismatch { .. } | Error::Handshake(_)) {
+        state.lock().unwrap().connect_error = Some(e.to_string());
     }
-    warn!("{e}");
-    state.lock().unwrap().connect_error = Some(e.to_string());
-    true
+    e
 }
 
 /// Run the protocol session for one connection lifetime.

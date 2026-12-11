@@ -12,7 +12,7 @@ those entries into the versioned section when a release is created.
 - Protocol version handshake: client and agent exchange a `Hello` frame on
   connect, over UDS and QUIC. A client and agent on different protocol
   versions now fail with "agent speaks protocol N, this client speaks M"
-  instead of misdecoding frames; the TUI shows it and stops reconnecting.
+  instead of misdecoding frames; the TUI shows it in its header.
   Agent and clients must be upgraded together.
 
 - Early 3D URDF viewer: `talos-urdf`, a renderer-agnostic crate for URDF

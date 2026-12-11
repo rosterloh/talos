@@ -10,6 +10,9 @@ use crate::error::Error;
 /// the encoding of `Request`, `Response` or the stream frames.
 pub const PROTOCOL_VERSION: u16 = 1;
 
+/// A peer that hasn't finished its `Hello` by then is not speaking the protocol.
+const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Larger than any real `Hello`; a bigger length means the peer isn't speaking it.
 const MAX_HELLO_SIZE: usize = 1024;
 
@@ -53,19 +56,38 @@ async fn read_hello<R: AsyncRead + Unpin>(r: &mut R) -> Result<Hello, Error> {
     from_slice(&buf).map_err(|e| Error::Handshake(format!("invalid Hello frame: {e}")))
 }
 
+async fn with_timeout<T>(f: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, f)
+        .await
+        .map_err(|_| Error::Handshake("timed out waiting for the peer's Hello".into()))?
+}
+
 /// Client side: send our `Hello`, read the agent's, and fail on a version mismatch.
 pub async fn client_handshake<R, W>(r: &mut R, w: &mut W) -> Result<Hello, Error>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    write_hello(w).await?;
-    let agent = read_hello(r).await.map_err(|e| match e {
-        Error::Io(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Error::Handshake(
-            format!(
+    let agent = with_timeout(async {
+        write_hello(w).await?;
+        read_hello(r).await
+    })
+    .await
+    .map_err(|e| match e {
+        // UDS reports EOF; QUIC reports the dropped connection as NotConnected/reset.
+        Error::Io(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::NotConnected
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            Error::Handshake(format!(
                 "agent closed the connection without a Hello; it likely predates protocol {PROTOCOL_VERSION}"
-            ),
-        ),
+            ))
+        }
         e => e,
     })?;
     if agent.version != PROTOCOL_VERSION {
@@ -84,7 +106,7 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let client = read_hello(r).await?;
+    let client = with_timeout(read_hello(r)).await?;
     write_hello(w).await?;
     if client.version != PROTOCOL_VERSION {
         return Err(Error::ProtocolMismatch {
@@ -136,6 +158,16 @@ mod tests {
                 PROTOCOL_VERSION + 1
             )
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn agent_times_out_a_silent_client() {
+        let (_c, mut a) = tokio::io::duplex(1024);
+        let (mut r, mut w) = tokio::io::split(&mut a);
+        assert!(matches!(
+            agent_handshake(&mut r, &mut w).await,
+            Err(Error::Handshake(_))
+        ));
     }
 
     #[tokio::test]

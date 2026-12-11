@@ -1078,3 +1078,60 @@ async fn uds_agent_answers_and_drops_a_client_on_another_protocol_version() {
     // The agent then closes the connection.
     assert_eq!(stream.read(&mut [0; 1]).await.unwrap(), 0);
 }
+
+/// Over QUIC the agent must still deliver its Hello before dropping a client
+/// on another protocol version, so the client can report the mismatch.
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_agent_answers_a_client_on_another_protocol_version() {
+    use talos_common::config::QuicTransportConfig;
+    use talos_common::protocol::codec::{from_slice, to_vec};
+    use talos_common::protocol::hello::{Hello, PROTOCOL_VERSION};
+    use talos_common::transport::quic::QuicTransport;
+
+    let mut config = (*test_config_uds("/unused.sock")).clone();
+    config.transport.uds = None;
+    config.transport.quic = Some(QuicTransportConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        cert_path: None,
+        key_path: None,
+    });
+    let config = Arc::new(config);
+    let endpoint = QuicTransport::bind(config.transport.quic.as_ref().unwrap())
+        .await
+        .unwrap();
+    let addr = endpoint.local_addr().unwrap();
+    let router = make_router();
+    tokio::spawn(async move {
+        if let Some(inc) = endpoint.accept().await
+            && let Ok(conn) = inc.await
+        {
+            talos_agent::server::handle_quic_client(
+                conn,
+                config,
+                router,
+                make_joint_publisher(),
+                make_graph_handle(),
+            )
+            .await;
+        }
+    });
+
+    let conn = QuicTransport::connect(addr).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let hello = to_vec(&Hello {
+        version: PROTOCOL_VERSION + 1,
+        release: "9.9.9".into(),
+    })
+    .unwrap();
+    let mut frame = (hello.len() as u32).to_be_bytes().to_vec();
+    frame.extend_from_slice(&hello);
+    send.write_all(&frame).await.unwrap();
+
+    let mut len = [0u8; 4];
+    recv.read_exact(&mut len).await.unwrap();
+    let mut buf = vec![0; u32::from_be_bytes(len) as usize];
+    recv.read_exact(&mut buf).await.unwrap();
+    let agent: Hello = from_slice(&buf).unwrap();
+    assert_eq!(agent.version, PROTOCOL_VERSION);
+}
