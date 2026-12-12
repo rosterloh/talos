@@ -22,9 +22,10 @@ changes with them.
 
 If the versions differ, the agent logs a warning and closes the connection
 after sending its `Hello`, and the client fails with "agent speaks protocol N,
-this client speaks M". The TUI shows that in its header and stops reconnecting.
-An agent too old to send a `Hello` just closes the connection, and the client
-says so.
+this client speaks M". An agent too old to send a `Hello` just closes the
+connection, and the client says so. The TUI shows either in its header and keeps
+reconnecting, so upgrading the agent recovers it. Each side gives the other five
+seconds to send its `Hello`.
 
 Bump `PROTOCOL_VERSION` whenever a change under `protocol/` alters the wire
 encoding.
