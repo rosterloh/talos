@@ -39,8 +39,10 @@ Clients send `Request` values:
 - `ListPoses`
 - `Subscribe { topics }`
 - `Unsubscribe { topics }`
-- `SetJointPosition { joint, position }`
-- `ExecutePose { name }`
+- `StartControlSession`
+- `ControlHeartbeat`
+- `SetJointPosition { joint, position }` (needs a live control session)
+- `ExecutePose { name }` (needs a live control session)
 - `ListParameters { node }`
 - `GetParameters { node, names }`
 - `SetParameter { node, name, value }`
@@ -56,6 +58,7 @@ The agent replies with `Response` values:
 - `TopicList`
 - `NodeList`
 - `PoseList`
+- `ControlSession { window_ms }`
 - `Subscribed`
 - `Unsubscribed`
 - `TopicData`

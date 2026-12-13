@@ -54,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let router: RouterHandle = Arc::new(Mutex::new(topic_router));
     let joint_publisher: JointPublisher = Arc::new(Mutex::new(None));
     let graph_handle: GraphHandle = Arc::new(Mutex::new(None));
+    let control = talos_agent::server::start_control(&config, &router, &joint_publisher).await;
 
     let shutdown = tokio::signal::ctrl_c();
 
@@ -63,8 +64,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let router = Arc::clone(&router);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
+        let control = Arc::clone(&control);
         let h = tokio::spawn(async move {
-            if let Err(e) = talos_agent::server::run(config, router, joint_pub, graph).await {
+            if let Err(e) =
+                talos_agent::server::run(config, router, joint_pub, graph, control).await
+            {
                 error!("UDS server error: {e}");
             }
         });
@@ -80,8 +84,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let router = Arc::clone(&router);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
+        let control = Arc::clone(&control);
         let h = tokio::spawn(async move {
-            if let Err(e) = talos_agent::server::run_quic(config, router, joint_pub, graph).await {
+            if let Err(e) =
+                talos_agent::server::run_quic(config, router, joint_pub, graph, control).await
+            {
                 error!("QUIC server error: {e}");
             }
         });

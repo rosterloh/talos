@@ -130,6 +130,8 @@ pub struct AppState {
     pub joint_input_error: Option<String>,
     /// Outcome of the last joint or pose command.
     pub joint_status: Option<String>,
+    /// This connection holds the agent's joint-control lease.
+    pub control_active: bool,
     pub pose_confirming: bool,
 
     // Params tab
@@ -204,6 +206,7 @@ impl Default for AppState {
             joint_input: String::new(),
             joint_input_error: None,
             joint_status: None,
+            control_active: false,
             pose_confirming: false,
             param_node_selected: 0,
             param_node: None,
@@ -325,7 +328,8 @@ impl AppState {
             } => self.handle_parameter_set(name, successful, reason),
             Response::Subscribed { topics } => self.handle_subscribed_topics(topics),
             Response::Unsubscribed { topics } => self.handle_unsubscribed_topics(topics),
-            Response::Ok(_) => {}
+            // The client loop consumes these; nothing to show.
+            Response::Ok(_) | Response::ControlSession { .. } => {}
             Response::TopicStats(stats) => self.handle_topic_stats(stats),
             Response::TopicEndpoints {
                 topic,

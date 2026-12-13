@@ -105,6 +105,24 @@ pub struct ControlConfig {
     pub topic: String,
     #[serde(rename = "type")]
     pub msg_type: String,
+    /// A control session expires when its client sends no heartbeat for this long.
+    #[serde(default = "default_heartbeat_window_ms")]
+    pub heartbeat_window_ms: u64,
+    /// `sensor_msgs/msg/JointState` topic whose latest positions the agent
+    /// publishes as a hold when a control session ends. Must be subscribed.
+    #[serde(default = "default_state_topic")]
+    pub state_topic: String,
+}
+
+fn default_state_topic() -> String {
+    "/joint_states".into()
+}
+
+/// Short, so a dead client stops commanding quickly; clients heartbeat several times per window.
+pub const DEFAULT_HEARTBEAT_WINDOW_MS: u64 = 1000;
+
+fn default_heartbeat_window_ms() -> u64 {
+    DEFAULT_HEARTBEAT_WINDOW_MS
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +143,21 @@ impl AgentConfig {
     }
 
     fn validate(&self) -> Result<(), Error> {
+        if let Some(control) = &self.control {
+            if control.heartbeat_window_ms == 0 {
+                return Err(Error::Config(
+                    "control.heartbeat_window_ms must be positive".into(),
+                ));
+            }
+            if !self.subscriptions.iter().any(|s| {
+                s.topic == control.state_topic && s.msg_type == "sensor_msgs/msg/JointState"
+            }) {
+                return Err(Error::Config(format!(
+                    "control.state_topic {} must be a [[subscriptions]] entry of type sensor_msgs/msg/JointState",
+                    control.state_topic
+                )));
+            }
+        }
         for sub in &self.subscriptions {
             if sub
                 .expected_hz
@@ -191,6 +224,31 @@ mod tests {
         "#;
         let sub: SubscriptionConfig = toml::from_str(toml).unwrap();
         assert!(matches!(sub.qos, QosProfile::SensorData));
+    }
+
+    #[test]
+    fn heartbeat_window_defaults_and_rejects_zero() {
+        let control = "[[subscriptions]]\ntopic = \"/joint_states\"\ntype = \"sensor_msgs/msg/JointState\"\n\
+                       [control]\nmethod = \"topic\"\ntopic = \"/cmd\"\ntype = \"t\"\n";
+        let config: AgentConfig = toml::from_str(control).unwrap();
+        config.validate().unwrap();
+        let parsed = config.control.unwrap();
+        assert_eq!(parsed.heartbeat_window_ms, DEFAULT_HEARTBEAT_WINDOW_MS);
+        assert_eq!(parsed.state_topic, "/joint_states");
+
+        let config: AgentConfig =
+            toml::from_str(&format!("{control}heartbeat_window_ms = 0\n")).unwrap();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn control_state_topic_must_be_subscribed() {
+        let config: AgentConfig = toml::from_str(
+            "[control]\nmethod = \"topic\"\ntopic = \"/cmd\"\ntype = \"t\"\nstate_topic = \"/js\"\n",
+        )
+        .unwrap();
+        let err = config.validate().unwrap_err().to_string();
+        assert!(err.contains("/js"), "{err}");
     }
 
     #[test]

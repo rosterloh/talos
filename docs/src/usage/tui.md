@@ -143,6 +143,11 @@ commands block another joint/pose command until the reply. `published` means
 the agent acknowledged publication, not that physical motion completed. Errors
 and an unknown outcome after connection loss remain visible.
 
+The first command starts a control session and the TUI heartbeats it until it
+disconnects. If another client holds control the command is not sent and the
+status shows `control refused`. If the agent ends the session, the status shows
+`control lost` with whether the agent published a hold.
+
 ## Params
 
 The Params tab lists the nodes discovered in the graph in the left pane. Select

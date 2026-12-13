@@ -9,6 +9,16 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- Heartbeat control session for joint commands. `SetJointPosition` and
+  `ExecutePose` now need a live lease from `StartControlSession`, renewed with
+  `ControlHeartbeat`; a second client is refused while it is live. When
+  heartbeats stop for `[control] heartbeat_window_ms` (default 1000) or the
+  owner disconnects, the agent publishes the latest `state_topic` positions
+  (default `/joint_states`) as a hold, logs it, and the TUI shows it. Stale
+  joint state is not published. A software deadman only; it needs
+  authenticated QUIC (#35) to mean anything on a shared network. Protocol
+  version 2: agent and clients must be upgraded together.
+
 - Protocol version handshake: client and agent exchange a `Hello` frame on
   connect, over UDS and QUIC. A client and agent on different protocol
   versions now fail with "agent speaks protocol N, this client speaks M"

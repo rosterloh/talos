@@ -12,6 +12,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 use tracing::{error, info, warn};
 
 use super::RouterHandle;
+use super::control::{ControlHandle, end_session};
 use super::requests::handle_request;
 use crate::{GraphHandle, JointPublisher};
 
@@ -22,6 +23,7 @@ pub async fn run(
     router: RouterHandle,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
+    control: ControlHandle,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let socket_path = config
         .transport
@@ -43,10 +45,11 @@ pub async fn run(
         let router = Arc::clone(&router);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
+        let control = Arc::clone(&control);
 
         info!("UDS client connected");
         tokio::spawn(async move {
-            handle_uds_connection(conn, config, router, joint_pub, graph).await;
+            handle_uds_connection(conn, config, router, joint_pub, graph, control).await;
         });
     }
 }
@@ -57,6 +60,7 @@ async fn handle_uds_connection(
     router: RouterHandle,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
+    control: ControlHandle,
 ) {
     if let Err(e) = agent_handshake(&mut conn.reader, &mut conn.writer).await {
         warn!("rejecting UDS client: {e}");
@@ -73,7 +77,7 @@ async fn handle_uds_connection(
                 match req {
                     Some(Ok(request)) => {
                         if let Some(response) =
-                            handle_request(&request, &config, &joint_publisher, &graph_handle, &router, client_id).await
+                            handle_request(&request, &config, &joint_publisher, &graph_handle, &router, &control, client_id).await
                             && let Err(e) = writer.send(response).await
                         {
                             error!("failed to send response: {e}");
@@ -107,6 +111,7 @@ async fn handle_uds_connection(
         }
     }
 
+    end_session(&config, &router, &joint_publisher, &control, client_id).await;
     router.lock().await.deregister(client_id);
     info!("UDS client session ended");
 }

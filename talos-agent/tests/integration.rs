@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use talos_common::config::{
-    AgentConfig, QosProfile, SubscriptionConfig, TransportSettings, UdsTransportConfig,
+    AgentConfig, ControlConfig, ControlMethod, QosProfile, SubscriptionConfig, TransportSettings,
+    UdsTransportConfig,
 };
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::protocol::types::{DynValue, ParamRange, ParamValue, Timestamp};
@@ -20,8 +21,9 @@ use talos_common::session::uds::UdsProtocolClient;
 use tempfile::TempDir;
 use tokio::sync::Mutex;
 
+use talos_agent::lease::ControlLease;
 use talos_agent::router::TopicRouter;
-use talos_agent::server::RouterHandle;
+use talos_agent::server::{ControlHandle, RouterHandle};
 use talos_agent::{GraphHandle, JointPublisher};
 
 /// Minimal `AgentConfig` with two configured subscriptions.
@@ -90,6 +92,11 @@ fn make_graph_handle() -> GraphHandle {
     Arc::new(Mutex::new(None))
 }
 
+/// A lease for tests that don't exercise control.
+fn make_control() -> ControlHandle {
+    Arc::new(Mutex::new(ControlLease::new(Duration::from_secs(1))))
+}
+
 /// Spawn the UDS server in the background and return its router handle.
 async fn spawn_uds_server(config: Arc<AgentConfig>) -> RouterHandle {
     let router = make_router();
@@ -98,7 +105,7 @@ async fn spawn_uds_server(config: Arc<AgentConfig>) -> RouterHandle {
     let r = Arc::clone(&router);
     let jp2 = Arc::clone(&jp);
     tokio::spawn(async move {
-        let _ = talos_agent::server::run(config, r, jp2, graph).await;
+        let _ = talos_agent::server::run(config, r, jp2, graph, make_control()).await;
     });
     // Give the listener time to bind
     tokio::time::sleep(Duration::from_millis(80)).await;
@@ -275,8 +282,14 @@ async fn uds_parameter_round_trip_against_live_node() {
 
     let graph: GraphHandle = Arc::new(Mutex::new(Some(node)));
     tokio::spawn(async move {
-        let _ =
-            talos_agent::server::run(config, make_router(), make_joint_publisher(), graph).await;
+        let _ = talos_agent::server::run(
+            config,
+            make_router(),
+            make_joint_publisher(),
+            graph,
+            make_control(),
+        )
+        .await;
     });
     tokio::time::sleep(Duration::from_millis(80)).await;
 
@@ -452,8 +465,14 @@ async fn uds_logger_level_round_trip_against_live_node() {
 
     let graph: GraphHandle = Arc::new(Mutex::new(Some(node)));
     tokio::spawn(async move {
-        let _ =
-            talos_agent::server::run(config, make_router(), make_joint_publisher(), graph).await;
+        let _ = talos_agent::server::run(
+            config,
+            make_router(),
+            make_joint_publisher(),
+            graph,
+            make_control(),
+        )
+        .await;
     });
     tokio::time::sleep(Duration::from_millis(80)).await;
 
@@ -535,7 +554,12 @@ async fn quic_list_poses_returns_configured_poses() {
                     let cfg2 = Arc::clone(&cfg);
                     let graph = make_graph_handle();
                     tokio::spawn(talos_agent::server::handle_quic_client(
-                        conn, cfg2, r2, j2, graph,
+                        conn,
+                        cfg2,
+                        r2,
+                        j2,
+                        graph,
+                        make_control(),
                     ));
                 }
             }
@@ -611,7 +635,12 @@ async fn quic_client_subscribes_and_receives_data() {
                     let cfg2 = Arc::clone(&cfg);
                     let graph = make_graph_handle();
                     tokio::spawn(talos_agent::server::handle_quic_client(
-                        conn, cfg2, r2, j2, graph,
+                        conn,
+                        cfg2,
+                        r2,
+                        j2,
+                        graph,
+                        make_control(),
                     ));
                 }
             }
@@ -685,6 +714,7 @@ async fn quic_client_receives_frames_above_8_mib() {
                     r,
                     make_joint_publisher(),
                     make_graph_handle(),
+                    make_control(),
                 )
                 .await;
             }
@@ -754,7 +784,7 @@ async fn dual_mode_agent_serves_uds_and_quic() {
         let cfg = Arc::clone(&config);
         let graph = make_graph_handle();
         tokio::spawn(async move {
-            let _ = talos_agent::server::run(cfg, r, jp, graph).await;
+            let _ = talos_agent::server::run(cfg, r, jp, graph, make_control()).await;
         });
     }
 
@@ -774,7 +804,12 @@ async fn dual_mode_agent_serves_uds_and_quic() {
                     let cfg2 = Arc::clone(&cfg);
                     let graph = make_graph_handle();
                     tokio::spawn(talos_agent::server::handle_quic_client(
-                        conn, cfg2, r2, j2, graph,
+                        conn,
+                        cfg2,
+                        r2,
+                        j2,
+                        graph,
+                        make_control(),
                     ));
                 }
             }
@@ -904,6 +939,7 @@ async fn quic_stalled_topic_stream_does_not_block_control() {
                     r,
                     make_joint_publisher(),
                     make_graph_handle(),
+                    make_control(),
                 )
                 .await;
             }
@@ -1007,8 +1043,14 @@ async fn uds_topic_endpoints_report_live_qos() {
     let graph: GraphHandle = Arc::new(Mutex::new(Some(node)));
     let config = test_config_uds(&path);
     tokio::spawn(async move {
-        let _ =
-            talos_agent::server::run(config, make_router(), make_joint_publisher(), graph).await;
+        let _ = talos_agent::server::run(
+            config,
+            make_router(),
+            make_joint_publisher(),
+            graph,
+            make_control(),
+        )
+        .await;
     });
     tokio::time::sleep(Duration::from_millis(80)).await;
     let mut client = UdsProtocolClient::connect(&path).await.unwrap();
@@ -1112,6 +1154,7 @@ async fn quic_agent_answers_a_client_on_another_protocol_version() {
                 router,
                 make_joint_publisher(),
                 make_graph_handle(),
+                make_control(),
             )
             .await;
         }
@@ -1134,4 +1177,314 @@ async fn quic_agent_answers_a_client_on_another_protocol_version() {
     recv.read_exact(&mut buf).await.unwrap();
     let agent: Hello = from_slice(&buf).unwrap();
     assert_eq!(agent.version, PROTOCOL_VERSION);
+}
+
+// ── Control lease ────────────────────────────────────────────────────────────
+
+const HOLD_WINDOW: Duration = Duration::from_millis(300);
+/// The agent's expiry check runs every window / 10.
+const HOLD_TICK: Duration = Duration::from_millis(30);
+/// Allowance for DDS delivery of the hold to the in-process listener.
+const DDS_SLACK: Duration = Duration::from_millis(200);
+/// Covers DDS discovery between the publisher and the listener.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn control_config(socket_path: &str, cmd_topic: &str) -> Arc<AgentConfig> {
+    let mut config = (*test_config_uds(socket_path)).clone();
+    config.control = Some(ControlConfig {
+        method: ControlMethod::Topic,
+        topic: cmd_topic.into(),
+        msg_type: "sensor_msgs/msg/JointState".into(),
+        heartbeat_window_ms: HOLD_WINDOW.as_millis() as u64,
+        state_topic: "/joint_states".into(),
+    });
+    Arc::new(config)
+}
+
+/// A converted `sensor_msgs/JointState`, as the bridge routes it.
+fn joint_state(joints: &[(&str, f64)]) -> DynValue {
+    DynValue::Struct {
+        type_name: "JointState".into(),
+        fields: vec![
+            (
+                "name".into(),
+                DynValue::Array(
+                    joints
+                        .iter()
+                        .map(|(n, _)| DynValue::String((*n).into()))
+                        .collect(),
+                ),
+            ),
+            (
+                "position".into(),
+                DynValue::Array(joints.iter().map(|(_, p)| DynValue::F64(*p)).collect()),
+            ),
+        ],
+    }
+}
+
+/// Route `/joint_states` every 20 ms, like a robot driver would.
+fn spawn_joint_state_feed(router: RouterHandle) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let response = Response::TopicData {
+            topic: "/joint_states".into(),
+            type_name: "sensor_msgs/msg/JointState".into(),
+            stamp: Timestamp { sec: 1, nanosec: 0 },
+            data: joint_state(&[("joint_a", 0.1), ("joint_b", 0.2)]),
+        };
+        loop {
+            router.lock().await.route(&response);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+}
+
+/// A live joint-command publisher on `cmd_topic`, and a listener that forwards
+/// everything published there.
+fn spawn_command_listener(
+    node_name: &'static str,
+    cmd_topic: &'static str,
+) -> (
+    JointPublisher,
+    tokio::sync::mpsc::UnboundedReceiver<ros_env::sensor_msgs::msg::JointState>,
+) {
+    use rclrs::CreateBasicExecutor;
+    use ros_env::sensor_msgs::msg::JointState;
+
+    let (pub_tx, pub_rx) = std::sync::mpsc::channel();
+    let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        let context = rclrs::Context::default_from_env().expect("rclrs context");
+        let mut executor = context.create_basic_executor();
+        let node = executor.create_node(node_name).expect("create node");
+        let publisher = node
+            .create_publisher::<JointState>(cmd_topic)
+            .expect("publisher");
+        let _listener = node
+            .create_subscription::<JointState, _>(cmd_topic, move |msg: JointState| {
+                let _ = msg_tx.send(msg);
+            })
+            .expect("listener");
+        pub_tx.send(publisher).expect("send publisher");
+        executor.spin(rclrs::SpinOptions::default());
+    });
+    let publisher = pub_rx.recv().expect("receive publisher");
+    (Arc::new(Mutex::new(Some(publisher))), msg_rx)
+}
+
+/// Start an agent with control on `cmd_topic` and a live joint-state feed.
+async fn spawn_control_agent(
+    path: &str,
+    cmd_topic: &str,
+    joint_publisher: JointPublisher,
+) -> tokio::task::JoinHandle<()> {
+    let config = control_config(path, cmd_topic);
+    let router = make_router();
+    let control = talos_agent::server::start_control(&config, &router, &joint_publisher).await;
+    let feed = spawn_joint_state_feed(Arc::clone(&router));
+    tokio::spawn(async move {
+        let _ = talos_agent::server::run(
+            config,
+            router,
+            joint_publisher,
+            make_graph_handle(),
+            control,
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    feed
+}
+
+async fn expect_session(client: &mut UdsProtocolClient, request: Request) {
+    match client.request(request).await.unwrap() {
+        Response::ControlSession { window_ms } => {
+            assert_eq!(window_ms, HOLD_WINDOW.as_millis() as u64)
+        }
+        other => panic!("expected a live session, got {other:?}"),
+    }
+}
+
+async fn expect_error(client: &mut UdsProtocolClient, request: Request, needle: &str) {
+    match client.request(request).await.unwrap() {
+        Response::Error(e) => assert!(e.contains(needle), "{e:?} lacks {needle:?}"),
+        other => panic!("expected an error containing {needle:?}, got {other:?}"),
+    }
+}
+
+/// Command `joint_a` and heartbeat until the listener sees the command, so the
+/// publisher and listener are matched before the test relies on a hold arriving.
+async fn command_until_delivered(
+    client: &mut UdsProtocolClient,
+    listener: &mut tokio::sync::mpsc::UnboundedReceiver<ros_env::sensor_msgs::msg::JointState>,
+) {
+    let deadline = std::time::Instant::now() + DISCOVERY_TIMEOUT;
+    loop {
+        match client
+            .request(Request::SetJointPosition {
+                joint: "joint_a".into(),
+                position: 1.0,
+            })
+            .await
+            .unwrap()
+        {
+            Response::Ok(_) => {}
+            other => panic!("command refused: {other:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        expect_session(client, Request::ControlHeartbeat).await;
+        while let Ok(m) = listener.try_recv() {
+            if m.position == [1.0] {
+                return;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "command never reached the listener"
+        );
+    }
+}
+
+#[tokio::test]
+async fn uds_joint_commands_need_a_control_session() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("lease.sock").to_string_lossy().into_owned();
+    let config = control_config(&path, "/talos_lease_test_cmd");
+    let router = make_router();
+    let jp = make_joint_publisher();
+    let control = talos_agent::server::start_control(&config, &router, &jp).await;
+    {
+        let router = Arc::clone(&router);
+        tokio::spawn(async move {
+            let _ =
+                talos_agent::server::run(config, router, jp, make_graph_handle(), control).await;
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+
+    let set = Request::SetJointPosition {
+        joint: "joint_a".into(),
+        position: 1.0,
+    };
+    expect_error(&mut client, set.clone(), "no live control session").await;
+    expect_error(
+        &mut client,
+        Request::ExecutePose {
+            name: "home".into(),
+        },
+        "no live control session",
+    )
+    .await;
+    expect_error(
+        &mut client,
+        Request::ControlHeartbeat,
+        "no live control session",
+    )
+    .await;
+    // Without a joint state the agent couldn't hold, so it won't grant control.
+    expect_error(
+        &mut client,
+        Request::StartControlSession,
+        "no joint state received",
+    )
+    .await;
+
+    let feed = spawn_joint_state_feed(router);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    expect_session(&mut client, Request::StartControlSession).await;
+    // Past the lease check, the publisher (absent here) is what stops it.
+    expect_error(&mut client, set, "joint publisher not ready").await;
+    feed.abort();
+}
+
+/// Acceptance for talos#64: once the client stops heartbeating, the agent
+/// publishes the current joint positions as a hold within window + tick.
+#[tokio::test]
+async fn uds_agent_holds_joints_when_heartbeats_stop() {
+    const CMD: &str = "/talos_hold_expiry_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_hold_expiry_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("hold.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    let mut other = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+
+    // A second client is refused while the lease is live.
+    expect_error(
+        &mut other,
+        Request::StartControlSession,
+        "held by another client",
+    )
+    .await;
+    expect_error(
+        &mut other,
+        Request::SetJointPosition {
+            joint: "joint_a".into(),
+            position: -1.0,
+        },
+        "held by another client",
+    )
+    .await;
+
+    command_until_delivered(&mut owner, &mut listener).await;
+
+    // Last heartbeat; the lease lapses HOLD_WINDOW after the agent handles it.
+    let sent = std::time::Instant::now();
+    expect_session(&mut owner, Request::ControlHeartbeat).await;
+    let renewed = std::time::Instant::now();
+
+    let hold = tokio::time::timeout(HOLD_WINDOW + HOLD_TICK + DDS_SLACK, listener.recv())
+        .await
+        .expect("no hold published within window + tick")
+        .unwrap();
+    let arrived = std::time::Instant::now();
+    assert!(
+        arrived - sent >= HOLD_WINDOW,
+        "hold arrived {:?} after a heartbeat, inside the window",
+        arrived - sent
+    );
+    assert!(
+        arrived - renewed <= HOLD_WINDOW + HOLD_TICK + DDS_SLACK,
+        "hold took {:?}",
+        arrived - renewed
+    );
+    assert_eq!(hold.name, ["joint_a", "joint_b"]);
+    assert_eq!(hold.position, [0.1, 0.2]);
+
+    // The owner learns what happened; the other client may now take control.
+    expect_error(
+        &mut owner,
+        Request::ControlHeartbeat,
+        "hold published for 2 joints",
+    )
+    .await;
+    expect_session(&mut other, Request::StartControlSession).await;
+    feed.abort();
+}
+
+#[tokio::test]
+async fn uds_agent_holds_joints_when_the_controlling_client_disconnects() {
+    const CMD: &str = "/talos_hold_disconnect_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_hold_disconnect_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("drop.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+    command_until_delivered(&mut owner, &mut listener).await;
+
+    let dropped = std::time::Instant::now();
+    drop(owner);
+    let hold = tokio::time::timeout(HOLD_WINDOW, listener.recv())
+        .await
+        .expect("no hold published on disconnect")
+        .unwrap();
+    // Disconnect holds at once rather than waiting out the window.
+    assert!(dropped.elapsed() < HOLD_WINDOW);
+    assert_eq!(hold.position, [0.1, 0.2]);
+    feed.abort();
 }
