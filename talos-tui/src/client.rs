@@ -76,7 +76,13 @@ pub async fn run(
             if s.joint_pending {
                 s.joint_pending = false;
                 s.joint_status = Some("error: connection lost; command outcome unknown".into());
+            } else if s.control_active {
+                s.joint_status = Some(
+                    "connection lost while in control; the agent holds the joints on disconnect"
+                        .into(),
+                );
             }
+            s.control_active = false;
             if s.param_awaiting_reply {
                 s.param_awaiting_reply = false;
                 s.param_status = Some("error: connection lost; request outcome unknown".into());
@@ -195,9 +201,30 @@ async fn connect_and_run<C: ProtocolClient>(
         }
     }
 
+    // Ticks while this connection holds the control lease.
+    let mut heartbeat: Option<tokio::time::Interval> = None;
+
     // ── main loop ─────────────────────────────────────────────────────────────
     loop {
         tokio::select! {
+            _ = tick(&mut heartbeat), if heartbeat.is_some() => {
+                match client
+                    .request(Request::ControlHeartbeat)
+                    .await
+                    .map_err(|e| e.to_string())?
+                {
+                    Response::ControlSession { .. } => {}
+                    response => {
+                        heartbeat = None;
+                        let mut s = state.lock().unwrap();
+                        s.control_active = false;
+                        s.joint_status = Some(match response {
+                            Response::Error(e) => format!("control lost: {e}"),
+                            other => format!("control lost: unexpected reply {other:?}"),
+                        });
+                    }
+                }
+            }
             _ = stats_tick.tick() => {
                 let response = client
                     .request(Request::GetTopicStats)
@@ -306,6 +333,28 @@ async fn connect_and_run<C: ProtocolClient>(
                                     other,
                                     Request::GetLoggerLevel { .. } | Request::SetLoggerLevel { .. }
                                 );
+                                if joint_command && heartbeat.is_none() {
+                                    match client
+                                        .request(Request::StartControlSession)
+                                        .await
+                                        .map_err(|e| e.to_string())?
+                                    {
+                                        Response::ControlSession { window_ms } => {
+                                            heartbeat = Some(heartbeat_interval(window_ms));
+                                            state.lock().unwrap().control_active = true;
+                                        }
+                                        response => {
+                                            let e = match response {
+                                                Response::Error(e) => e,
+                                                other => format!("unexpected reply {other:?}"),
+                                            };
+                                            state.lock().unwrap().handle_joint_command_response(
+                                                Response::Error(format!("control refused: {e}")),
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                }
                                 match client.request(other).await {
                                 Ok(response) => {
                                 let mut s = state.lock().unwrap();
@@ -326,6 +375,25 @@ async fn connect_and_run<C: ProtocolClient>(
                 }
             }
         }
+    }
+}
+
+/// Heartbeats per lease window, so one late heartbeat doesn't end the lease.
+const HEARTBEATS_PER_WINDOW: u32 = 4;
+
+fn heartbeat_interval(window_ms: u64) -> tokio::time::Interval {
+    let period = Duration::from_millis(window_ms) / HEARTBEATS_PER_WINDOW;
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval
+}
+
+async fn tick(interval: &mut Option<tokio::time::Interval>) {
+    match interval {
+        Some(i) => {
+            i.tick().await;
+        }
+        None => std::future::pending().await,
     }
 }
 
@@ -635,6 +703,86 @@ mod tests {
         let count = |want: &Request| client.request_calls().iter().filter(|r| *r == want).count();
         assert_eq!(count(&Request::ListTopics), 3);
         assert_eq!(count(&Request::ListNodes), 3);
+    }
+
+    fn set_joint() -> Request {
+        Request::SetJointPosition {
+            joint: "elbow".into(),
+            position: 0.5,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joint_command_starts_a_heartbeated_session_and_reports_its_loss() {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let client = FakeClient::new(sample_topics()).with_request_responses([
+            Response::ControlSession { window_ms: 1000 },
+            Response::Ok("joint command published".into()),
+            Response::ControlSession { window_ms: 1000 },
+            Response::Error("control session expired: hold published for 2 joints".into()),
+        ]);
+
+        let session = {
+            let (client, state) = (client.clone(), Arc::clone(&state));
+            tokio::spawn(async move { connect_and_run(client, &state, &mut cmd_rx).await })
+        };
+        cmd_tx.send(set_joint()).unwrap();
+        // Heartbeats every 250 ms; the second one finds the lease gone.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        drop(cmd_tx);
+        session.await.unwrap().expect("session ends cleanly");
+
+        let control: Vec<Request> = client
+            .request_calls()
+            .into_iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    Request::StartControlSession
+                        | Request::ControlHeartbeat
+                        | Request::SetJointPosition { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            control,
+            vec![
+                Request::StartControlSession,
+                set_joint(),
+                Request::ControlHeartbeat,
+                Request::ControlHeartbeat,
+            ]
+        );
+        let s = state.lock().unwrap();
+        assert!(!s.control_active);
+        assert_eq!(
+            s.joint_status.as_deref(),
+            Some("control lost: control session expired: hold published for 2 joints")
+        );
+    }
+
+    #[tokio::test]
+    async fn refused_session_skips_the_joint_command() {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        cmd_tx.send(set_joint()).unwrap();
+        drop(cmd_tx);
+        let client = FakeClient::new(sample_topics()).with_request_responses([Response::Error(
+            "joint control is held by another client".into(),
+        )]);
+
+        connect_and_run(client.clone(), &state, &mut cmd_rx)
+            .await
+            .unwrap();
+
+        assert!(!client.request_calls().contains(&set_joint()));
+        let s = state.lock().unwrap();
+        assert!(!s.control_active);
+        assert_eq!(
+            s.joint_status.as_deref(),
+            Some("error: control refused: joint control is held by another client")
+        );
     }
 
     #[tokio::test]

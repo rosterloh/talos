@@ -10,6 +10,12 @@ pub enum Request {
     ListTopics,
     ListNodes,
     ListPoses,
+    /// Take the joint-control lease for this connection. `SetJointPosition` and
+    /// `ExecutePose` are refused without it, and while another client holds it.
+    StartControlSession,
+    /// Renew this connection's control lease. Missing the heartbeat window ends
+    /// the lease and makes the agent hold the joints where they are.
+    ControlHeartbeat,
     SetJointPosition {
         joint: String,
         position: f64,
@@ -85,6 +91,11 @@ pub enum Response {
         name: String,
         successful: bool,
         reason: String,
+    },
+    /// Reply to `StartControlSession` and `ControlHeartbeat`: the lease is live,
+    /// and lapses unless renewed within `window_ms`.
+    ControlSession {
+        window_ms: u64,
     },
     Ok(String),
     Error(String),

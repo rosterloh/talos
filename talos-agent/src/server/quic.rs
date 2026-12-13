@@ -15,6 +15,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 use tracing::{error, info, warn};
 
 use super::RouterHandle;
+use super::control::{ControlHandle, end_session};
 use super::requests::handle_control_request;
 use crate::{GraphHandle, JointPublisher};
 
@@ -23,6 +24,7 @@ pub async fn run_quic(
     router: RouterHandle,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
+    control: ControlHandle,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use talos_common::transport::quic::QuicTransport;
 
@@ -48,10 +50,11 @@ pub async fn run_quic(
         let router = Arc::clone(&router);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
+        let control = Arc::clone(&control);
 
         info!("QUIC client connected from {}", connection.remote_address());
         tokio::spawn(async move {
-            handle_quic_client(connection, config, router, joint_pub, graph).await;
+            handle_quic_client(connection, config, router, joint_pub, graph, control).await;
         });
     }
 
@@ -64,6 +67,7 @@ pub async fn handle_quic_client(
     router: RouterHandle,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
+    control: ControlHandle,
 ) {
     // Client opens the first bidirectional stream for control messages.
     let (mut send, mut recv) = match connection.accept_bi().await {
@@ -139,7 +143,7 @@ pub async fn handle_quic_client(
                     }
                     Some(Ok(other)) => {
                         let response =
-                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router, client_id).await;
+                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router, &control, client_id).await;
                         let _ = control_tx.send(response).await;
                     }
                     Some(Err(e)) => {
@@ -170,6 +174,7 @@ pub async fn handle_quic_client(
     }
 
     drop(topic_streams);
+    end_session(&config, &router, &joint_publisher, &control, client_id).await;
     router.lock().await.deregister(client_id);
     info!("QUIC client session ended");
 }

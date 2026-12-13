@@ -3,7 +3,9 @@ use talos_common::protocol::messages::{Request, Response};
 use talos_common::protocol::types::TopicSub;
 
 use super::RouterHandle;
-use super::control::{configured_poses, execute_pose, set_joint_position};
+use super::control::{
+    ControlHandle, configured_poses, execute_pose, heartbeat, set_joint_position, start_session,
+};
 use super::graph::{list_nodes, list_topics, topic_endpoints};
 use super::logger_levels::{get_logger_level, set_logger_level};
 use super::parameters::{get_parameters, list_parameters, set_parameter};
@@ -16,6 +18,7 @@ pub(super) async fn handle_request(
     joint_publisher: &JointPublisher,
     graph_handle: &GraphHandle,
     router: &RouterHandle,
+    control: &ControlHandle,
     client_id: ClientId,
 ) -> Option<Response> {
     match request {
@@ -52,6 +55,7 @@ pub(super) async fn handle_request(
                 joint_publisher,
                 graph_handle,
                 router,
+                control,
                 client_id,
             )
             .await,
@@ -65,6 +69,7 @@ pub(super) async fn handle_control_request(
     joint_publisher: &JointPublisher,
     graph_handle: &GraphHandle,
     router: &RouterHandle,
+    control: &ControlHandle,
     client_id: ClientId,
 ) -> Response {
     match request {
@@ -73,10 +78,22 @@ pub(super) async fn handle_control_request(
         Request::ListTopics => list_topics(config, graph_handle).await,
         Request::ListNodes => list_nodes(graph_handle).await,
         Request::ListPoses => Response::PoseList(configured_poses(config)),
+        Request::StartControlSession => start_session(config, router, control, client_id).await,
+        Request::ControlHeartbeat => heartbeat(control, client_id).await,
         Request::SetJointPosition { joint, position } => {
-            set_joint_position(config, joint_publisher, joint, *position).await
+            set_joint_position(
+                config,
+                joint_publisher,
+                control,
+                client_id,
+                joint,
+                *position,
+            )
+            .await
         }
-        Request::ExecutePose { name } => execute_pose(config, joint_publisher, name).await,
+        Request::ExecutePose { name } => {
+            execute_pose(config, joint_publisher, control, client_id, name).await
+        }
         Request::ListParameters { node } => list_parameters(node, graph_handle).await,
         Request::GetParameters { node, names } => get_parameters(node, names, graph_handle).await,
         Request::SetParameter { node, name, value } => {

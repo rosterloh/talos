@@ -36,6 +36,13 @@ fn request_list_poses() {
 }
 
 #[test]
+fn control_session_messages() {
+    round_trip_request(&Request::StartControlSession);
+    round_trip_request(&Request::ControlHeartbeat);
+    round_trip_response(&Response::ControlSession { window_ms: 1000 });
+}
+
+#[test]
 fn request_set_joint_position() {
     round_trip_request(&Request::SetJointPosition {
         joint: "shoulder_pan".into(),

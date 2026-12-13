@@ -13,6 +13,7 @@ mod quic;
 mod requests;
 mod uds;
 
+pub use control::{ControlHandle, start_control};
 pub use uds::run;
 
 #[cfg(feature = "quic")]

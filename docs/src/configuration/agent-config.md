@@ -109,6 +109,11 @@ Joint control is optional:
 method = "topic"
 topic = "/joint_commands"
 type = "sensor_msgs/msg/JointState"
+# Optional. A control session lapses after this long without a heartbeat.
+heartbeat_window_ms = 1000
+# Optional. Latest positions here are published as the hold when a session
+# ends. Must be a [[subscriptions]] entry of type sensor_msgs/msg/JointState.
+state_topic = "/joint_states"
 ```
 
 Named poses are stored under `poses`:
@@ -120,4 +125,6 @@ shoulder_lift = -1.57
 elbow = 1.57
 ```
 
-If control is not configured, joint command requests return an error.
+If control is not configured, joint command requests return an error. With
+control, commands need a live control session; see
+[Joint Control](../features/joint-control.md#control-session).

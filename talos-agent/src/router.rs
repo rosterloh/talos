@@ -29,6 +29,8 @@ pub struct TopicRouter {
     next_id: ClientId,
     stats: HashMap<String, TopicCounter>,
     window_start: Instant,
+    /// Latest value and arrival time of the topics named by [`Self::keep_latest`].
+    latest: HashMap<String, Option<(DynValue, Instant)>>,
 }
 
 /// Weight of the newest window in the smoothed stats.
@@ -69,6 +71,7 @@ impl TopicRouter {
             next_id: 0,
             stats: HashMap::new(),
             window_start: Instant::now(),
+            latest: HashMap::new(),
         }
     }
 
@@ -128,6 +131,9 @@ impl TopicRouter {
                 counter.latency_sum_ms += latency;
                 counter.latency_samples += 1;
             }
+            if let Some(slot) = self.latest.get_mut(topic) {
+                *slot = Some((data.clone(), Instant::now()));
+            }
 
             for entry in self.clients.values_mut() {
                 if entry.subscriptions.contains(topic.as_str())
@@ -142,6 +148,19 @@ impl TopicRouter {
 }
 
 impl TopicRouter {
+    /// Remember the latest value of `topic`, for [`Self::latest`].
+    pub fn keep_latest(&mut self, topic: &str) {
+        self.latest.entry(topic.to_string()).or_default();
+    }
+
+    /// Latest value of a [`Self::keep_latest`] topic, with when it arrived.
+    pub fn latest(&self, topic: &str) -> Option<(&DynValue, Instant)> {
+        self.latest
+            .get(topic)?
+            .as_ref()
+            .map(|(value, at)| (value, *at))
+    }
+
     /// Check `topic`'s rate against `hz` (± `tolerance_pct`, default 10%).
     /// The topic is reported as stale until its first message arrives.
     pub fn set_expected_rate(&mut self, topic: &str, hz: f64, tolerance_pct: Option<f64>) {
@@ -267,6 +286,21 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn keeps_the_latest_value_of_watched_topics_only() {
+        let mut router = TopicRouter::new();
+        router.keep_latest("/joint_states");
+        let stamp = Timestamp { sec: 0, nanosec: 0 };
+        assert!(router.latest("/joint_states").is_none());
+
+        router.route(&data("/joint_states", stamp.clone(), DynValue::I32(1)));
+        router.route(&data("/joint_states", stamp.clone(), DynValue::I32(2)));
+        router.route(&data("/odom", stamp, DynValue::I32(3)));
+
+        assert_eq!(router.latest("/joint_states").unwrap().0, &DynValue::I32(2));
+        assert!(router.latest("/odom").is_none());
+    }
 
     fn data(topic: &str, stamp: Timestamp, data: DynValue) -> Response {
         Response::TopicData {

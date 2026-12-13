@@ -8,7 +8,7 @@ use crate::error::Error;
 
 /// Wire protocol version. Bump it whenever a change under `protocol/` alters
 /// the encoding of `Request`, `Response` or the stream frames.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// A peer that hasn't finished its `Hello` by then is not speaking the protocol.
 const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
