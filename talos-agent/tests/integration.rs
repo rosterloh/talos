@@ -1466,6 +1466,35 @@ async fn uds_agent_holds_joints_when_heartbeats_stop() {
 }
 
 #[tokio::test]
+async fn uds_agent_does_not_hold_with_stale_joint_state() {
+    const CMD: &str = "/talos_hold_stale_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_hold_stale_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("stale.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+    command_until_delivered(&mut owner, &mut listener).await;
+
+    // The robot stops reporting, then the client stops heartbeating.
+    feed.abort();
+    expect_session(&mut owner, Request::ControlHeartbeat).await;
+    tokio::time::sleep(HOLD_WINDOW + HOLD_TICK + DDS_SLACK).await;
+
+    assert!(
+        listener.try_recv().is_err(),
+        "published stale positions as a hold"
+    );
+    expect_error(
+        &mut owner,
+        Request::ControlHeartbeat,
+        "hold NOT published: joint state stale",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn uds_agent_holds_joints_when_the_controlling_client_disconnects() {
     const CMD: &str = "/talos_hold_disconnect_test_cmd";
     let (jp, mut listener) = spawn_command_listener("talos_hold_disconnect_test", CMD);

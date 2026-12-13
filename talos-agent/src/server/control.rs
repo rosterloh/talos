@@ -176,7 +176,7 @@ async fn hold_message(
     // Positions older than a window may no longer be where the joints are.
     if age > Duration::from_millis(c.heartbeat_window_ms) {
         return Err(format!(
-            "hold NOT published: joint state on {} is stale ({} ms old)",
+            "hold NOT published: joint state stale ({} last arrived {} ms ago)",
             c.state_topic,
             age.as_millis()
         ));
