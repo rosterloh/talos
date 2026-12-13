@@ -15,7 +15,8 @@ those entries into the versioned section when a release is created.
   heartbeats stop for `[control] heartbeat_window_ms` (default 1000) or the
   owner disconnects, the agent publishes the latest `state_topic` positions
   (default `/joint_states`) as a hold, logs it, and the TUI shows it. Stale
-  joint state is not published. A software deadman only; it needs
+  joint state is not published. A `[control]` config must now subscribe
+  `state_topic` as `sensor_msgs/msg/JointState`, or the agent refuses to start. A software deadman only; it needs
   authenticated QUIC (#35) to mean anything on a shared network. Protocol
   version 2: agent and clients must be upgraded together.
 
