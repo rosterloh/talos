@@ -9,6 +9,11 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- TUI: `n` on the Log tab opens a prompt to filter entries by node name
+  (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
+  filter bar shows the active node filter, and the status bar and `?` help list
+  `n` and `/`.
+
 - Heartbeat control session for joint commands. `SetJointPosition` and
   `ExecutePose` now need a live lease from `StartControlSession`, renewed with
   `ControlHeartbeat`; a second client is refused while it is live. When

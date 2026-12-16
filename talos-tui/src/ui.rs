@@ -8,7 +8,7 @@ pub(crate) mod style;
 mod tests;
 mod topics_tab;
 
-use crate::state::{AppState, JointFocus, Pane, Tab, TextInput};
+use crate::state::{AppState, FilterTarget, JointFocus, Pane, Tab, TextInput};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -193,7 +193,11 @@ pub(super) fn input_spans(input: &TextInput, style: Style) -> Vec<Span<'_>> {
 
 fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
     if let Some(prompt) = &state.filter_prompt {
-        let mut spans = vec![Span::styled("/", style::FOCUS)];
+        let label = match prompt.target {
+            FilterTarget::List => "/",
+            FilterTarget::LogNode => "node: ",
+        };
+        let mut spans = vec![Span::styled(label, style::FOCUS)];
         spans.extend(input_spans(&prompt.input, style::PRIMARY));
         spans.push(Span::styled("  Enter apply · Esc cancel", style::SECONDARY));
         f.render_widget(Paragraph::new(Line::from(spans)), area);
@@ -210,7 +214,7 @@ fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
             Tab::Nodes if state.active_pane == Pane::Right => "↑↓ scroll · l level · L change",
             Tab::Nodes => "↑↓ node · Enter open · / filter",
             Tab::Log if state.log_expanded => "↑↓ scroll · Enter close · Space resume",
-            Tab::Log => "↑↓ inspect · Enter expand · Space live · f severity",
+            Tab::Log => "↑↓ inspect · Enter expand · Space live · f severity · n node · / search",
             Tab::Joints if state.joint_focus == JointFocus::PoseList => {
                 "↑↓ pose · x execute · j joints"
             }

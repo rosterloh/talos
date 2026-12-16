@@ -41,6 +41,7 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
             "Up / Down or PageUp / PageDown  Scroll full message",
             "Space  Pause / resume LIVE at newest entry",
             "f  Cycle severity",
+            "n  Filter by node name",
             "/  Search message text",
             "PAUSED preserves selection as entries arrive; oldest entries eventually expire",
         ],

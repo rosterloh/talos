@@ -12,7 +12,7 @@ mod params;
 mod topics;
 mod tree;
 
-pub use filter::{FilterPrompt, TextInput};
+pub use filter::{FilterPrompt, FilterTarget, TextInput};
 pub use joints::{JointData, JointFocus};
 pub use logs::{LogEntry, LogLevel};
 pub(crate) use params::{node_fqn, node_label};
