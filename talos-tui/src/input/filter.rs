@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::state::{AppState, FilterPrompt, TextInput};
+use crate::state::{AppState, FilterPrompt, FilterTarget, TextInput};
 
 /// Shared editing keys for every text prompt. Returns true if the text changed.
 pub(super) fn edit_text(input: &mut TextInput, key: KeyEvent) -> bool {
@@ -24,12 +24,13 @@ pub(super) fn edit_text(input: &mut TextInput, key: KeyEvent) -> bool {
     false
 }
 
-/// `/`: open the filter prompt for the active tab's list, prefilled with the
-/// current filter.
-pub(super) fn open(state: &mut AppState) {
-    if let Some(filter) = state.active_filter_mut() {
+/// Open a filter prompt prefilled with the current filter: `/` for the active
+/// tab's list, `n` for the Log tab's node filter.
+pub(super) fn open(state: &mut AppState, target: FilterTarget) {
+    if let Some(filter) = state.filter_mut(target) {
         let previous = filter.clone();
         state.filter_prompt = Some(FilterPrompt {
+            target,
             input: previous.clone().into(),
             previous,
         });
@@ -41,6 +42,7 @@ pub(super) fn handle_key(state: &mut AppState, key: KeyEvent) {
     let Some(prompt) = state.filter_prompt.as_mut() else {
         return;
     };
+    let target = prompt.target;
     let text = match key.code {
         KeyCode::Enter => {
             state.filter_prompt = None;
@@ -54,7 +56,7 @@ pub(super) fn handle_key(state: &mut AppState, key: KeyEvent) {
         _ if edit_text(&mut prompt.input, key) => prompt.input.as_str().to_string(),
         _ => return,
     };
-    if let Some(filter) = state.active_filter_mut() {
+    if let Some(filter) = state.filter_mut(target) {
         *filter = text;
     }
     state.clamp_active_selection();
@@ -76,14 +78,14 @@ mod tests {
             node_filter: "cam".into(),
             ..Default::default()
         };
-        open(&mut state);
+        open(&mut state, FilterTarget::List);
         press(&mut state, KeyCode::Char('x'));
         assert_eq!(state.node_filter, "camx");
         press(&mut state, KeyCode::Esc);
         assert_eq!(state.node_filter, "cam");
         assert!(state.filter_prompt.is_none());
 
-        open(&mut state);
+        open(&mut state, FilterTarget::List);
         handle_key(
             &mut state,
             KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),

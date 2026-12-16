@@ -86,7 +86,7 @@ impl AppState {
 
     fn log_entry_visible(&self, e: &LogEntry) -> bool {
         self.log_severity_filter.matches(&e.level)
-            && (self.log_node_filter.is_empty() || e.node.contains(&self.log_node_filter))
+            && matches_filter(&e.node, &self.log_node_filter)
             && matches_filter(&e.message, &self.log_search)
     }
 }

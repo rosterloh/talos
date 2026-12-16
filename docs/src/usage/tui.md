@@ -119,7 +119,10 @@ Entries arrive newest first in `LIVE` mode. Navigating with `Up`/`Down` pauses
 following and preserves the selected entry as new messages arrive. `Enter`
 opens a wrapped, scrollable snapshot of the full message; `Enter` or `Esc`
 closes it. `Space` pauses or resumes at the newest entry, with an explicit
-`LIVE`/`PAUSED` indicator. `f` cycles severity and `/` searches message text.
+`LIVE`/`PAUSED` indicator. `f` cycles severity, `n` filters by node name and
+`/` searches message text. Both text filters are case-insensitive substring
+matches: `Enter` applies, `Esc` restores the previous value and an empty value
+clears the filter. The bar under the list shows the active filters.
 The ring buffer retains 10,000 entries: an evicted selection clamps to the
 oldest remaining match, but an open message snapshot survives eviction.
 

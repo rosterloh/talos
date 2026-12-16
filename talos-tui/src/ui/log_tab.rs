@@ -81,9 +81,14 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
             .block(style::pane(format!("LOG {mode}"), true));
         super::table(f, state, "logs", table, body, state.log_selected, true);
     }
+    let node = if state.log_node_filter.is_empty() {
+        String::new()
+    } else {
+        format!(" · node:{}", state.log_node_filter)
+    };
     f.render_widget(
         Paragraph::new(format!(
-            " {} · {} entries · /{}",
+            " {} · {} entries{node} · /{}",
             state.log_severity_filter.label(),
             filtered.len(),
             state.log_search

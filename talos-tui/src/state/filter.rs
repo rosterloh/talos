@@ -56,9 +56,19 @@ impl TextInput {
     }
 }
 
-/// The open `/` prompt: live text plus the filter to restore on Esc.
+/// Which filter string an open prompt edits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterTarget {
+    /// The active tab's `/` filter.
+    List,
+    /// The Log tab's node filter (`n`).
+    LogNode,
+}
+
+/// The open filter prompt: live text plus the filter to restore on Esc.
 #[derive(Debug, Clone)]
 pub struct FilterPrompt {
+    pub target: FilterTarget,
     pub input: TextInput,
     pub previous: String,
 }
@@ -73,6 +83,13 @@ pub(crate) fn clamp_selection(selected: &mut usize, len: usize) {
 }
 
 impl AppState {
+    pub(crate) fn filter_mut(&mut self, target: FilterTarget) -> Option<&mut String> {
+        match target {
+            FilterTarget::List => self.active_filter_mut(),
+            FilterTarget::LogNode => Some(&mut self.log_node_filter),
+        }
+    }
+
     /// Filter string for the list on the active tab, if that tab has one.
     pub(crate) fn active_filter_mut(&mut self) -> Option<&mut String> {
         match self.active_tab {

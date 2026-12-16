@@ -17,8 +17,8 @@ severity, node name, timestamp, and message text.
 
 The TUI Log tab displays messages in a table and supports:
 
-- Severity filtering.
-- Node filtering.
+- Severity filtering (`f` cycles levels).
+- Node filtering (`n`, case-insensitive substring on the node name).
 - Text search on the message (`/`, case-insensitive substring).
 
 The UI keeps log interaction local to the client. The agent still routes only

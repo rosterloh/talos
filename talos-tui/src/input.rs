@@ -6,7 +6,7 @@ use talos_common::protocol::messages::Request;
 use talos_common::protocol::types::LOGGER_LEVELS;
 use tokio::sync::mpsc;
 
-use crate::state::{AppState, JointFocus, LogLevel, Pane, Tab, node_fqn};
+use crate::state::{AppState, FilterTarget, JointFocus, LogLevel, Pane, Tab, node_fqn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppAction {
@@ -98,7 +98,11 @@ pub fn handle_key_event(
             AppAction::Continue
         }
         KeyCode::Char('/') => {
-            filter::open(state);
+            filter::open(state, FilterTarget::List);
+            AppAction::Continue
+        }
+        KeyCode::Char('n') if state.active_tab == Tab::Log => {
+            filter::open(state, FilterTarget::LogNode);
             AppAction::Continue
         }
         KeyCode::Char('1') => {
@@ -671,6 +675,52 @@ mod tests {
         press(&mut state, KeyCode::Enter);
         assert_eq!(state.topic_filter, "LID");
         assert_eq!(state.selected_topic_name().as_deref(), Some("/lidar"));
+    }
+
+    #[test]
+    fn log_node_prompt_sets_clears_and_clamps() {
+        use crate::state::LogEntry;
+
+        let entry = |node: &str| LogEntry {
+            timestamp: String::new(),
+            level: "INFO".into(),
+            node: node.into(),
+            message: "m".into(),
+        };
+        let mut state = AppState {
+            active_tab: Tab::Log,
+            log_entries: ["/lidar", "/camera", "/lidar"].map(entry).into(),
+            log_selected: 2,
+            log_search: "m".into(),
+            ..Default::default()
+        };
+        let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let press = |state: &mut AppState, code| {
+            handle_key_event(state, &cmd_tx, KeyEvent::new(code, KeyModifiers::NONE))
+        };
+
+        press(&mut state, KeyCode::Char('n'));
+        for c in "CAM".chars() {
+            press(&mut state, KeyCode::Char(c));
+        }
+        press(&mut state, KeyCode::Enter);
+        assert_eq!(state.log_node_filter, "CAM");
+        assert_eq!(state.log_search, "m", "node prompt leaves search alone");
+        assert_eq!(state.filtered_log_entries().len(), 1);
+        assert_eq!(state.log_selected, 0);
+
+        press(&mut state, KeyCode::Char('n'));
+        press(&mut state, KeyCode::Backspace);
+        press(&mut state, KeyCode::Esc);
+        assert_eq!(state.log_node_filter, "CAM");
+
+        press(&mut state, KeyCode::Char('n'));
+        for _ in 0..3 {
+            press(&mut state, KeyCode::Backspace);
+        }
+        press(&mut state, KeyCode::Enter);
+        assert_eq!(state.log_node_filter, "");
+        assert_eq!(state.filtered_log_entries().len(), 3);
     }
 
     #[test]
