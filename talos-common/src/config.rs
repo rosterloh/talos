@@ -11,6 +11,8 @@ pub struct AgentConfig {
     pub transport: TransportSettings,
     pub subscriptions: Vec<SubscriptionConfig>,
     pub control: Option<ControlConfig>,
+    /// Publishes topic health as `diagnostic_msgs/DiagnosticArray` when present.
+    pub diagnostics: Option<DiagnosticsConfig>,
     pub poses: HashMap<String, HashMap<String, f64>>,
 }
 
@@ -97,7 +99,14 @@ pub struct SubscriptionConfig {
     /// Allowed deviation from `expected_hz`, in percent. Defaults to 10.
     #[serde(default)]
     pub rate_tolerance_pct: Option<f64>,
+    /// Largest allowed gap between two messages, in milliseconds. Needs `expected_hz`.
+    #[serde(default)]
+    pub max_gap_ms: Option<u64>,
 }
+
+/// `[diagnostics]`: publish the status of every rate-checked topic on `/diagnostics`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DiagnosticsConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ControlConfig {
@@ -174,6 +183,18 @@ impl AgentConfig {
             {
                 return Err(Error::Config(format!(
                     "{}: rate_tolerance_pct must be zero or positive",
+                    sub.topic
+                )));
+            }
+            if sub.max_gap_ms == Some(0) {
+                return Err(Error::Config(format!(
+                    "{}: max_gap_ms must be positive",
+                    sub.topic
+                )));
+            }
+            if sub.max_gap_ms.is_some() && sub.expected_hz.is_none() {
+                return Err(Error::Config(format!(
+                    "{}: max_gap_ms needs expected_hz",
                     sub.topic
                 )));
             }
@@ -258,6 +279,31 @@ mod tests {
         )
         .unwrap();
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn max_gap_ms_parses_and_is_validated() {
+        let sub = "[[subscriptions]]\ntopic = \"/scan\"\ntype = \"t\"\n";
+        let config: AgentConfig =
+            toml::from_str(&format!("{sub}expected_hz = 10.0\nmax_gap_ms = 250\n")).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.subscriptions[0].max_gap_ms, Some(250));
+
+        let config: AgentConfig = toml::from_str(sub).unwrap();
+        assert_eq!(config.subscriptions[0].max_gap_ms, None);
+
+        for bad in ["expected_hz = 10.0\nmax_gap_ms = 0\n", "max_gap_ms = 250\n"] {
+            let config: AgentConfig = toml::from_str(&format!("{sub}{bad}")).unwrap();
+            assert!(config.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn diagnostics_is_opt_in() {
+        let config: AgentConfig = toml::from_str("").unwrap();
+        assert!(config.diagnostics.is_none());
+        let config: AgentConfig = toml::from_str("[diagnostics]\n").unwrap();
+        assert!(config.diagnostics.is_some());
     }
 
     #[test]

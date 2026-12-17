@@ -9,6 +9,14 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- Optional `max_gap_ms` per subscription, alongside `expected_hz`. A topic is
+  reported OUT OF RANGE when two messages arrive further apart than the limit,
+  which catches stutter that the average rate hides.
+- Optional `[diagnostics]` config section. The agent then publishes the status
+  of every `expected_hz` topic as `diagnostic_msgs/DiagnosticArray` on
+  `/diagnostics` once a second (OK, OUT OF RANGE as WARN, STALE as STALE), for
+  `rqt_robot_monitor` and diagnostic aggregators.
+
 - TUI: `n` on the Log tab opens a prompt to filter entries by node name
   (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
   filter bar shows the active node filter, and the status bar and `?` help list

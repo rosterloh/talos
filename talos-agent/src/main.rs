@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
+use talos_agent::diagnostics::DiagnosticsPublisher;
 use talos_agent::router::TopicRouter;
 use talos_agent::server::RouterHandle;
 use talos_agent::{GraphHandle, JointPublisher};
@@ -50,10 +51,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(hz) = sub.expected_hz {
             topic_router.set_expected_rate(&sub.topic, hz, sub.rate_tolerance_pct);
         }
+        if let Some(ms) = sub.max_gap_ms {
+            topic_router.set_max_gap(&sub.topic, ms);
+        }
     }
     let router: RouterHandle = Arc::new(Mutex::new(topic_router));
     let joint_publisher: JointPublisher = Arc::new(Mutex::new(None));
     let graph_handle: GraphHandle = Arc::new(Mutex::new(None));
+    let diagnostics_publisher: DiagnosticsPublisher = Arc::new(Mutex::new(None));
     let control = talos_agent::server::start_control(&config, &router, &joint_publisher).await;
 
     let shutdown = tokio::signal::ctrl_c();
@@ -114,14 +119,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
-    // Close a topic-stats window every second.
+    // Close a topic-stats window every second, then publish diagnostics.
     let _stats_handle = {
         let router = Arc::clone(&router);
+        let diagnostics = Arc::clone(&diagnostics_publisher);
+        let publish_diagnostics = config.diagnostics.is_some();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
                 interval.tick().await;
-                router.lock().await.tick_stats(std::time::Instant::now());
+                let health = {
+                    let mut router = router.lock().await;
+                    router.tick_stats(std::time::Instant::now());
+                    publish_diagnostics.then(|| router.topic_health())
+                };
+                if let Some(health) = health {
+                    talos_agent::diagnostics::publish(&diagnostics, &health).await;
+                }
             }
         })
     };
@@ -130,8 +144,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let config = Arc::clone(&config);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
+        let diagnostics = Arc::clone(&diagnostics_publisher);
         tokio::spawn(async move {
-            if let Err(e) = talos_agent::bridge::run(config, bridge_tx, joint_pub, graph).await {
+            if let Err(e) =
+                talos_agent::bridge::run(config, bridge_tx, joint_pub, graph, diagnostics).await
+            {
                 error!("bridge error: {e}");
             }
         })

@@ -7,6 +7,7 @@
 
 pub mod bridge;
 pub mod conversions;
+pub mod diagnostics;
 pub mod dynamic;
 pub mod lease;
 pub mod router;

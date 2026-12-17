@@ -42,6 +42,7 @@ fn test_config_uds(socket_path: &str) -> Arc<AgentConfig> {
                 qos: QosProfile::Default,
                 expected_hz: None,
                 rate_tolerance_pct: None,
+                max_gap_ms: None,
             },
             SubscriptionConfig {
                 topic: "/joint_states".to_string(),
@@ -49,9 +50,11 @@ fn test_config_uds(socket_path: &str) -> Arc<AgentConfig> {
                 qos: QosProfile::Default,
                 expected_hz: None,
                 rate_tolerance_pct: None,
+                max_gap_ms: None,
             },
         ],
         control: None,
+        diagnostics: None,
         poses: {
             let mut poses = HashMap::new();
             poses.insert(
@@ -610,8 +613,10 @@ async fn quic_client_subscribes_and_receives_data() {
             qos: QosProfile::Default,
             expected_hz: None,
             rate_tolerance_pct: None,
+            max_gap_ms: None,
         }],
         control: None,
+        diagnostics: None,
         poses: Default::default(),
     });
 
@@ -691,8 +696,10 @@ async fn quic_client_receives_frames_above_8_mib() {
             qos: QosProfile::Default,
             expected_hz: None,
             rate_tolerance_pct: None,
+            max_gap_ms: None,
         }],
         control: None,
+        diagnostics: None,
         poses: Default::default(),
     });
 
@@ -770,8 +777,10 @@ async fn dual_mode_agent_serves_uds_and_quic() {
             qos: QosProfile::Default,
             expected_hz: None,
             rate_tolerance_pct: None,
+            max_gap_ms: None,
         }],
         control: None,
+        diagnostics: None,
         poses: Default::default(),
     });
 

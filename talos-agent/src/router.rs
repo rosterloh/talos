@@ -6,7 +6,7 @@
 //! the relevant topic.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use talos_common::protocol::messages::Response;
 use talos_common::protocol::types::{DynValue, Timestamp, TopicStats, TopicStatus};
@@ -52,6 +52,25 @@ struct TopicCounter {
     expected: Option<(f64, f64)>,
     /// Seconds since the last window that saw a message.
     quiet_secs: f64,
+    /// `max_gap_ms` from config.
+    max_gap: Option<Duration>,
+    last_arrival: Option<Instant>,
+    /// Largest inter-arrival gap ending in the current window.
+    window_gap: Duration,
+    /// Largest inter-arrival gap ending in the last closed window.
+    gap: Duration,
+}
+
+/// Health of a rate-checked topic, for `/diagnostics`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TopicHealth {
+    pub topic: String,
+    pub status: TopicStatus,
+    pub rate_hz: f64,
+    pub expected_hz: f64,
+    /// Largest inter-arrival gap in the last stats window.
+    pub gap_ms: f64,
+    pub max_gap_ms: Option<u64>,
 }
 
 /// Default allowed deviation from `expected_hz`.
@@ -120,6 +139,11 @@ impl TopicRouter {
     /// Non-`TopicData` responses are ignored. A frame for a client whose queue
     /// is full is dropped and counted (see [`record_drop`](Self::record_drop)).
     pub fn route(&mut self, response: &Response) {
+        self.route_at(response, Instant::now());
+    }
+
+    /// [`route`](Self::route) with an explicit arrival time.
+    pub fn route_at(&mut self, response: &Response, now: Instant) {
         if let Response::TopicData {
             topic, stamp, data, ..
         } = response
@@ -127,12 +151,16 @@ impl TopicRouter {
             let counter = self.stats.entry(topic.clone()).or_default();
             counter.msgs += 1;
             counter.bytes += approx_payload_size(data) as u64;
+            if let Some(last) = counter.last_arrival {
+                counter.window_gap = counter.window_gap.max(now.saturating_duration_since(last));
+            }
+            counter.last_arrival = Some(now);
             if let Some(latency) = latency_ms(stamp, SystemTime::now()) {
                 counter.latency_sum_ms += latency;
                 counter.latency_samples += 1;
             }
             if let Some(slot) = self.latest.get_mut(topic) {
-                *slot = Some((data.clone(), Instant::now()));
+                *slot = Some((data.clone(), now));
             }
 
             for entry in self.clients.values_mut() {
@@ -168,6 +196,13 @@ impl TopicRouter {
             Some((hz, tolerance_pct.unwrap_or(DEFAULT_RATE_TOLERANCE_PCT)));
     }
 
+    /// Report `topic` as out of range when two messages are more than
+    /// `max_gap_ms` apart. Only applies alongside [`Self::set_expected_rate`].
+    pub fn set_max_gap(&mut self, topic: &str, max_gap_ms: u64) {
+        self.stats.entry(topic.to_string()).or_default().max_gap =
+            Some(Duration::from_millis(max_gap_ms));
+    }
+
     /// Close the current stats window: turn its counts into rates, fold them
     /// into the smoothed values, and start a new window. Call about once a
     /// second.
@@ -200,6 +235,7 @@ impl TopicRouter {
             } else {
                 0.0
             };
+            c.gap = std::mem::take(&mut c.window_gap);
             c.windows += 1;
             c.msgs = 0;
             c.bytes = 0;
@@ -237,12 +273,36 @@ impl TopicRouter {
         stats.sort_by(|a, b| a.topic.cmp(&b.topic));
         stats
     }
+
+    /// Status of every rate-checked topic, sorted by topic.
+    pub fn topic_health(&self) -> Vec<TopicHealth> {
+        let mut health: Vec<TopicHealth> = self
+            .stats
+            .iter()
+            .filter(|(_, c)| c.windows > 0)
+            .filter_map(|(topic, c)| {
+                let (hz, tol) = c.expected?;
+                Some(TopicHealth {
+                    topic: topic.clone(),
+                    status: rate_status(c, hz, tol),
+                    rate_hz: c.rate_hz,
+                    expected_hz: hz,
+                    gap_ms: c.gap.as_nanos() as f64 / 1e6,
+                    max_gap_ms: c.max_gap.map(|g| g.as_millis() as u64),
+                })
+            })
+            .collect();
+        health.sort_by(|a, b| a.topic.cmp(&b.topic));
+        health
+    }
 }
 
 fn rate_status(c: &TopicCounter, hz: f64, tolerance_pct: f64) -> TopicStatus {
     if c.quiet_secs > 0.0 && c.quiet_secs >= 2.0 / hz {
         TopicStatus::Stale
-    } else if (c.rate_hz - hz).abs() > hz * tolerance_pct / 100.0 {
+    } else if (c.rate_hz - hz).abs() > hz * tolerance_pct / 100.0
+        || c.max_gap.is_some_and(|max| c.gap > max)
+    {
         TopicStatus::OutOfRange
     } else {
         TopicStatus::Ok
@@ -381,6 +441,54 @@ mod tests {
 
         router.tick_stats(start + Duration::from_secs(4));
         assert_eq!(status(&router), Some(TopicStatus::Stale));
+    }
+
+    #[test]
+    fn gap_over_max_gap_flags_the_window_it_ends_in() {
+        let mut router = TopicRouter::new();
+        router.set_expected_rate("/scan", 10.0, Some(50.0));
+        router.set_max_gap("/scan", 250);
+        let start = router.window_start;
+        let ms = |n: u64| start + Duration::from_millis(n);
+        let msg = data("/scan", NO_STAMP, DynValue::Bool(true));
+        let status = |r: &TopicRouter| r.topic_stats(0)[0].status;
+
+        // 10 messages, 100 ms apart.
+        for t in (0..1000).step_by(100) {
+            router.route_at(&msg, ms(t));
+        }
+        router.tick_stats(ms(1000));
+        assert_eq!(status(&router), Some(TopicStatus::Ok));
+        assert_eq!(router.topic_health()[0].gap_ms, 100.0);
+
+        // Same average rate, but one 400 ms stall spanning the window boundary.
+        for t in [1300, 1400, 1500, 1600, 1700, 1800, 1850, 1900, 1950] {
+            router.route_at(&msg, ms(t));
+        }
+        router.tick_stats(ms(2000));
+        assert_eq!(status(&router), Some(TopicStatus::OutOfRange));
+        let health = &router.topic_health()[0];
+        assert_eq!((health.gap_ms, health.max_gap_ms), (400.0, Some(250)));
+
+        // A gap of exactly max_gap_ms is allowed.
+        for t in (2200..3000).step_by(100) {
+            router.route_at(&msg, ms(t));
+        }
+        router.tick_stats(ms(3000));
+        assert_eq!(router.topic_health()[0].gap_ms, 250.0);
+        assert_eq!(status(&router), Some(TopicStatus::Ok));
+    }
+
+    #[test]
+    fn topic_health_lists_only_rate_checked_topics() {
+        let mut router = TopicRouter::new();
+        router.set_expected_rate("/scan", 10.0, None);
+        router.route(&data("/odom", NO_STAMP, DynValue::Bool(true)));
+        router.tick_stats(router.window_start + Duration::from_secs(1));
+        let health = router.topic_health();
+        assert_eq!(health.len(), 1);
+        assert_eq!(health[0].topic, "/scan");
+        assert_eq!(health[0].status, TopicStatus::Stale);
     }
 
     #[test]
