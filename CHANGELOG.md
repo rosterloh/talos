@@ -9,6 +9,13 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- `DynValue` accessors like `serde_json::Value`: `get("field")` / `get(index)`
+  walk structs and arrays; `as_bool`, `as_i8`…`as_u64`, `as_f32`, `as_f64`,
+  `as_str`, `as_bytes` and `as_array` return `None` for any other variant
+  (no coercion between widths: `as_i16` on an `I32` is `None`); `is_number`
+  is true for any integer or float. The TUI's joint state, `/rosout` and
+  URDF parsing use them.
+
 - TUI: `n` on the Log tab opens a prompt to filter entries by node name
   (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
   filter bar shows the active node filter, and the status bar and `?` help list

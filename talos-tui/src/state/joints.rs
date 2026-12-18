@@ -22,39 +22,21 @@ pub enum JointFocus {
 
 impl AppState {
     pub(crate) fn update_joints_from_data(&mut self, data: &DynValue) {
-        if let DynValue::Struct { fields, .. } = data {
-            let names: Vec<String> = fields
-                .iter()
-                .find(|(k, _)| k == "name")
-                .and_then(|(_, v)| {
-                    if let DynValue::Array(arr) = v {
-                        Some(
-                            arr.iter()
-                                .map(|v| {
-                                    if let DynValue::String(s) = v {
-                                        s.clone()
-                                    } else {
-                                        String::new()
-                                    }
-                                })
-                                .collect(),
-                        )
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_default();
+        let names: Vec<&str> = data
+            .get("name")
+            .and_then(DynValue::as_array)
+            .map(|arr| arr.iter().map(|v| v.as_str().unwrap_or_default()).collect())
+            .unwrap_or_default();
 
-            let positions = extract_f64_array(fields, "position");
-            let velocities = extract_f64_array(fields, "velocity");
-            let efforts = extract_f64_array(fields, "effort");
+        let positions = extract_f64_array(data, "position");
+        let velocities = extract_f64_array(data, "velocity");
+        let efforts = extract_f64_array(data, "effort");
 
-            for (i, name) in names.iter().enumerate() {
-                if let Some(joint) = self.joints.iter_mut().find(|j| &j.info.name == name) {
-                    joint.position = positions.get(i).copied().flatten();
-                    joint.velocity = velocities.get(i).copied().flatten();
-                    joint.effort = efforts.get(i).copied().flatten();
-                }
+        for (i, name) in names.iter().enumerate() {
+            if let Some(joint) = self.joints.iter_mut().find(|j| j.info.name == *name) {
+                joint.position = positions.get(i).copied().flatten();
+                joint.velocity = velocities.get(i).copied().flatten();
+                joint.effort = efforts.get(i).copied().flatten();
             }
         }
     }
@@ -100,28 +82,13 @@ impl AppState {
     }
 }
 
-fn extract_f64_array(fields: &[(String, DynValue)], name: &str) -> Vec<Option<f64>> {
-    fields
-        .iter()
-        .find(|(k, _)| k == name)
-        .and_then(|(_, v)| {
-            if let DynValue::Array(arr) = v {
-                Some(
-                    arr.iter()
-                        .map(|v| {
-                            if let DynValue::F64(f) = v
-                                && f.is_finite()
-                            {
-                                Some(*f)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                )
-            } else {
-                None
-            }
+fn extract_f64_array(data: &DynValue, name: &str) -> Vec<Option<f64>> {
+    data.get(name)
+        .and_then(DynValue::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|v| v.as_f64().filter(|f| f.is_finite()))
+                .collect()
         })
         .unwrap_or_default()
 }

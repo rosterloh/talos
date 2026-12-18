@@ -213,7 +213,7 @@ impl AppState {
 
         // Parse URDF from /robot_description
         if topic == "/robot_description"
-            && let DynValue::String(urdf_xml) = &data
+            && let Some(urdf_xml) = data.as_str()
         {
             self.update_joints_from_urdf(urdf_xml);
         }
