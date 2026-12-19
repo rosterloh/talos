@@ -3,7 +3,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use talos_common::protocol::types::{DynValue, ParamValue};
 
 /// Structs become objects (fields in message order, type name dropped),
@@ -33,6 +33,39 @@ pub fn dynvalue(value: &DynValue) -> Value {
     }
 }
 
+/// JSON Schema for what [`dynvalue`] makes of messages shaped like `value`.
+/// Non-finite floats are still declared `number` although they become null,
+/// because MCAP viewers reject union types.
+// shortcut: an empty array doesn't reveal its element type, and viewers reject
+// arrays without one, so such fields are left out of the schema (never out of
+// the data). Send type descriptions from the agent if that becomes a problem.
+pub fn schema(value: &DynValue) -> Value {
+    match value {
+        DynValue::Bool(_) => json!({"type": "boolean"}),
+        DynValue::I8(_) | DynValue::I16(_) | DynValue::I32(_) | DynValue::I64(_) => {
+            json!({"type": "integer"})
+        }
+        DynValue::U8(_) | DynValue::U16(_) | DynValue::U32(_) | DynValue::U64(_) => {
+            json!({"type": "integer", "minimum": 0})
+        }
+        DynValue::F32(_) | DynValue::F64(_) => json!({"type": "number"}),
+        DynValue::String(_) => json!({"type": "string"}),
+        DynValue::Bytes(_) => json!({"type": "string", "contentEncoding": "base64"}),
+        DynValue::Array(items) => match items.first() {
+            Some(item) => json!({"type": "array", "items": schema(item)}),
+            None => json!({"type": "array"}),
+        },
+        DynValue::Struct { fields, .. } => {
+            let properties: Map<_, _> = fields
+                .iter()
+                .filter(|(_, v)| !matches!(v, DynValue::Array(items) if items.is_empty()))
+                .map(|(name, v)| (name.clone(), schema(v)))
+                .collect();
+            json!({"type": "object", "properties": properties})
+        }
+    }
+}
+
 /// Same conventions as [`dynvalue`]; `NotSet` becomes null.
 pub fn param_value(value: &ParamValue) -> Value {
     match value {
@@ -58,7 +91,6 @@ fn f32_value(v: f32) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn dynvalue_converts_to_plain_json() {

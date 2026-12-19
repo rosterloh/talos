@@ -1,6 +1,7 @@
 mod commands;
 mod json;
 
+use std::path::PathBuf;
 use std::process;
 
 use clap::{Parser, Subcommand};
@@ -24,7 +25,7 @@ struct Cli {
     #[arg(long, global = true)]
     remote: Option<String>,
 
-    /// Print machine-readable JSON (ignored by set-param)
+    /// Print machine-readable JSON (ignored by set-param and record)
     #[arg(long, global = true)]
     json: bool,
 
@@ -45,6 +46,15 @@ enum Command {
         /// Number of messages to print (0 = unlimited)
         #[arg(short, long, default_value_t = 0)]
         count: usize,
+    },
+    /// Record topics to an MCAP file until interrupted
+    Record {
+        /// One or more topic names
+        #[arg(required = true, num_args = 1..)]
+        topics: Vec<String>,
+        /// File to create; an existing file is never overwritten
+        #[arg(short, long)]
+        output: PathBuf,
     },
     /// Show a topic's rate, bandwidth and latency as measured by the agent
     Hz {
@@ -131,6 +141,9 @@ async fn run_with_client<C: ProtocolClient>(
         Command::ListNodes => commands::nodes::list(&mut client, json).await?,
         Command::Echo { topic, count } => {
             commands::echo::run(&mut client, topic, count, json).await?
+        }
+        Command::Record { topics, output } => {
+            commands::record::run(&mut client, topics, output).await?
         }
         Command::Hz { topic, duration } => {
             commands::hz::run(&mut client, topic, duration, json).await?

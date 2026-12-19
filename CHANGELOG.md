@@ -9,6 +9,10 @@ those entries into the versioned section when a release is created.
 
 ### Added
 
+- `talos-cli record <topics...> -o out.mcap` records topics on the client to an
+  MCAP file (JSON messages with a JSON schema per channel) that Foxglove and the
+  `mcap` CLI can open. Ctrl-C finishes the file.
+
 - TUI: `n` on the Log tab opens a prompt to filter entries by node name
   (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
   filter bar shows the active node filter, and the status bar and `?` help list
