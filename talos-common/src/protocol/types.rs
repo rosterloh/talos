@@ -40,6 +40,122 @@ pub enum DynValue {
     },
 }
 
+/// A key for [`DynValue::get`]: a field name (`&str`, `String`) or an array
+/// index (`usize`). Sealed, like `serde_json::value::Index`.
+pub trait ValueIndex: private::Sealed {
+    #[doc(hidden)]
+    fn index_into<'v>(&self, v: &'v DynValue) -> Option<&'v DynValue>;
+}
+
+mod private {
+    pub trait Sealed {}
+    impl Sealed for str {}
+    impl Sealed for String {}
+    impl Sealed for usize {}
+    impl<T: ?Sized + Sealed> Sealed for &T {}
+}
+
+impl ValueIndex for str {
+    fn index_into<'v>(&self, v: &'v DynValue) -> Option<&'v DynValue> {
+        match v {
+            DynValue::Struct { fields, .. } => {
+                fields.iter().find(|(k, _)| k == self).map(|(_, v)| v)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl ValueIndex for String {
+    fn index_into<'v>(&self, v: &'v DynValue) -> Option<&'v DynValue> {
+        self.as_str().index_into(v)
+    }
+}
+
+impl ValueIndex for usize {
+    fn index_into<'v>(&self, v: &'v DynValue) -> Option<&'v DynValue> {
+        v.as_array()?.get(*self)
+    }
+}
+
+impl<T: ?Sized + ValueIndex> ValueIndex for &T {
+    fn index_into<'v>(&self, v: &'v DynValue) -> Option<&'v DynValue> {
+        (**self).index_into(v)
+    }
+}
+
+macro_rules! scalar_accessors {
+    ($($name:ident: $variant:ident => $ty:ty),* $(,)?) => {$(
+        #[doc = concat!("The value if this is a `", stringify!($variant), "`; no conversion from other widths.")]
+        pub fn $name(&self) -> Option<$ty> {
+            match self {
+                Self::$variant(v) => Some(*v),
+                _ => None,
+            }
+        }
+    )*};
+}
+
+impl DynValue {
+    /// A struct field by name or an array element by index; `None` if this
+    /// isn't a struct/array or has no such field/element.
+    pub fn get<I: ValueIndex>(&self, index: I) -> Option<&DynValue> {
+        index.index_into(self)
+    }
+
+    scalar_accessors! {
+        as_bool: Bool => bool,
+        as_i8: I8 => i8,
+        as_i16: I16 => i16,
+        as_i32: I32 => i32,
+        as_i64: I64 => i64,
+        as_u8: U8 => u8,
+        as_u16: U16 => u16,
+        as_u32: U32 => u32,
+        as_u64: U64 => u64,
+        as_f32: F32 => f32,
+        as_f64: F64 => f64,
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[DynValue]> {
+        match self {
+            Self::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// True for every integer and float width (not `Bool`).
+    pub fn is_number(&self) -> bool {
+        matches!(
+            self,
+            Self::I8(_)
+                | Self::I16(_)
+                | Self::I32(_)
+                | Self::I64(_)
+                | Self::U8(_)
+                | Self::U16(_)
+                | Self::U32(_)
+                | Self::U64(_)
+                | Self::F32(_)
+                | Self::F64(_)
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timestamp {
     pub sec: i32,

@@ -488,3 +488,94 @@ fn logger_level_names() {
     assert_eq!(parse_logger_level("FATAL"), Some(50));
     assert_eq!(parse_logger_level("verbose"), None);
 }
+
+fn joint_state() -> DynValue {
+    DynValue::Struct {
+        type_name: "sensor_msgs/msg/JointState".into(),
+        fields: vec![
+            (
+                "header".into(),
+                DynValue::Struct {
+                    type_name: "std_msgs/msg/Header".into(),
+                    fields: vec![("frame_id".into(), DynValue::String("base".into()))],
+                },
+            ),
+            (
+                "position".into(),
+                DynValue::Array(vec![DynValue::F64(0.5), DynValue::F64(1.5)]),
+            ),
+        ],
+    }
+}
+
+#[test]
+fn get_walks_struct_fields_and_array_indices() {
+    let v = joint_state();
+    let frame = v.get("header").and_then(|h| h.get("frame_id"));
+    assert_eq!(frame.and_then(DynValue::as_str), Some("base"));
+    assert_eq!(v.get(String::from("header")), v.get("header"));
+    let position = v.get("position").unwrap();
+    assert_eq!(position.get(1).and_then(DynValue::as_f64), Some(1.5));
+    assert_eq!(position.as_array().map(<[_]>::len), Some(2));
+}
+
+#[test]
+fn get_misses_return_none() {
+    let v = joint_state();
+    assert_eq!(v.get("missing"), None);
+    assert_eq!(v.get("position").unwrap().get(2), None);
+    // Wrong key kind for the container.
+    assert_eq!(v.get(0), None);
+    assert_eq!(v.get("position").unwrap().get("x"), None);
+    assert_eq!(DynValue::I32(1).get("x"), None);
+}
+
+#[test]
+fn scalar_accessors_match_only_their_own_width() {
+    assert_eq!(DynValue::Bool(true).as_bool(), Some(true));
+    assert_eq!(DynValue::I8(-1).as_i8(), Some(-1));
+    assert_eq!(DynValue::I16(-2).as_i16(), Some(-2));
+    assert_eq!(DynValue::I32(-3).as_i32(), Some(-3));
+    assert_eq!(DynValue::I64(-4).as_i64(), Some(-4));
+    assert_eq!(DynValue::U8(1).as_u8(), Some(1));
+    assert_eq!(DynValue::U16(2).as_u16(), Some(2));
+    assert_eq!(DynValue::U32(3).as_u32(), Some(3));
+    assert_eq!(DynValue::U64(4).as_u64(), Some(4));
+    assert_eq!(DynValue::F32(0.5).as_f32(), Some(0.5));
+    assert_eq!(DynValue::F64(0.25).as_f64(), Some(0.25));
+    assert_eq!(DynValue::String("s".into()).as_str(), Some("s"));
+    assert_eq!(DynValue::Bytes(vec![7]).as_bytes(), Some(&[7u8][..]));
+
+    // No coercion between widths, signedness or int/float.
+    assert_eq!(DynValue::I32(1).as_i16(), None);
+    assert_eq!(DynValue::I32(1).as_i64(), None);
+    assert_eq!(DynValue::I32(1).as_u32(), None);
+    assert_eq!(DynValue::U8(1).as_u16(), None);
+    assert_eq!(DynValue::F32(1.0).as_f64(), None);
+    assert_eq!(DynValue::F64(1.0).as_f32(), None);
+    assert_eq!(DynValue::I64(1).as_f64(), None);
+    assert_eq!(DynValue::U8(1).as_bool(), None);
+    assert_eq!(DynValue::Bytes(vec![]).as_str(), None);
+    assert_eq!(DynValue::Bytes(vec![]).as_array(), None);
+    assert_eq!(DynValue::String("s".into()).as_bytes(), None);
+}
+
+#[test]
+fn is_number_covers_every_width_but_not_bool() {
+    let numbers = [
+        DynValue::I8(0),
+        DynValue::I16(0),
+        DynValue::I32(0),
+        DynValue::I64(0),
+        DynValue::U8(0),
+        DynValue::U16(0),
+        DynValue::U32(0),
+        DynValue::U64(0),
+        DynValue::F32(0.0),
+        DynValue::F64(0.0),
+    ];
+    assert!(numbers.iter().all(DynValue::is_number));
+    assert!(!DynValue::Bool(false).is_number());
+    assert!(!DynValue::String("1".into()).is_number());
+    assert!(!DynValue::Array(vec![DynValue::I8(0)]).is_number());
+}

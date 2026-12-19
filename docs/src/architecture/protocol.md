@@ -98,6 +98,18 @@ The agent handles typed ROS 2 subscriptions and conversions. Clients render or
 print the resulting `DynValue` tree without knowing the original ROS 2 message
 type at compile time.
 
+To read a known field, use the accessors rather than matching the enum:
+
+```rust
+let frame_id = msg.get("header").and_then(|h| h.get("frame_id")).and_then(DynValue::as_str);
+let first = msg.get("position").and_then(|p| p.get(0)).and_then(DynValue::as_f64);
+```
+
+`get` takes a field name for structs or an index for arrays. The scalar
+accessors (`as_i32`, `as_f64`, `as_str`, …) match one variant exactly and never
+convert between widths, so `as_i16()` on an `I32` is `None`. Use `is_number()`
+when any numeric width will do.
+
 ## Frame Limits
 
 Oversized frames are rejected by the codec. The default maximum frame size is

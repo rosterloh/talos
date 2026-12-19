@@ -92,67 +92,38 @@ impl AppState {
 }
 
 fn extract_log_entry(data: &DynValue) -> Option<LogEntry> {
-    if let DynValue::Struct { fields, .. } = data {
-        let get_str = |name: &str| -> String {
-            fields
-                .iter()
-                .find(|(k, _)| k == name)
-                .and_then(|(_, v)| {
-                    if let DynValue::String(s) = v {
-                        Some(s.clone())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_default()
-        };
+    let DynValue::Struct { .. } = data else {
+        return None;
+    };
+    let get_str = |name: &str| {
+        data.get(name)
+            .and_then(DynValue::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
 
-        let timestamp = fields
-            .iter()
-            .find(|(k, _)| k == "stamp")
-            .and_then(|(_, v)| {
-                if let DynValue::Struct { fields, .. } = v {
-                    let sec = fields.iter().find(|(k, _)| k == "sec").and_then(|(_, v)| {
-                        if let DynValue::I32(s) = v {
-                            Some(*s)
-                        } else {
-                            None
-                        }
-                    })?;
-                    let nanosec =
-                        fields
-                            .iter()
-                            .find(|(k, _)| k == "nanosec")
-                            .and_then(|(_, v)| {
-                                if let DynValue::U32(n) = v {
-                                    Some(*n)
-                                } else {
-                                    None
-                                }
-                            })?;
-                    let total_secs = sec as u64;
-                    let hours = (total_secs / 3600) % 24;
-                    let mins = (total_secs / 60) % 60;
-                    let secs = total_secs % 60;
-                    Some(format!(
-                        "{hours:02}:{mins:02}:{secs:02}.{:03}",
-                        nanosec / 1_000_000
-                    ))
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_default();
-
-        Some(LogEntry {
-            timestamp,
-            level: get_str("level"),
-            node: get_str("name"),
-            message: get_str("msg"),
+    let timestamp = data
+        .get("stamp")
+        .and_then(|stamp| {
+            let sec = stamp.get("sec")?.as_i32()?;
+            let nanosec = stamp.get("nanosec")?.as_u32()?;
+            let total_secs = sec as u64;
+            let hours = (total_secs / 3600) % 24;
+            let mins = (total_secs / 60) % 60;
+            let secs = total_secs % 60;
+            Some(format!(
+                "{hours:02}:{mins:02}:{secs:02}.{:03}",
+                nanosec / 1_000_000
+            ))
         })
-    } else {
-        None
-    }
+        .unwrap_or_default();
+
+    Some(LogEntry {
+        timestamp,
+        level: get_str("level"),
+        node: get_str("name"),
+        message: get_str("msg"),
+    })
 }
 
 #[cfg(test)]
@@ -228,5 +199,35 @@ mod tests {
         state.push_log_entry_from_data(&log("INFO"));
         assert_eq!(state.log_selected, 0);
         assert_eq!(state.filtered_log_entries()[0].level, "WARN");
+    }
+
+    #[test]
+    fn extract_log_entry_formats_stamp_and_skips_wrong_widths() {
+        let stamp = |sec, nanosec| DynValue::Struct {
+            type_name: "builtin_interfaces/msg/Time".into(),
+            fields: vec![("sec".into(), sec), ("nanosec".into(), nanosec)],
+        };
+        let with_stamp = |s| {
+            let DynValue::Struct {
+                type_name,
+                mut fields,
+            } = log("INFO")
+            else {
+                unreachable!()
+            };
+            fields.push(("stamp".into(), s));
+            DynValue::Struct { type_name, fields }
+        };
+        let entry = extract_log_entry(&with_stamp(stamp(
+            DynValue::I32(3661),
+            DynValue::U32(5_000_000),
+        )))
+        .unwrap();
+        assert_eq!(entry.timestamp, "01:01:01.005");
+        assert_eq!((entry.level.as_str(), entry.node.as_str()), ("INFO", "n"));
+        let entry =
+            extract_log_entry(&with_stamp(stamp(DynValue::I64(3661), DynValue::U32(0)))).unwrap();
+        assert_eq!(entry.timestamp, "");
+        assert!(extract_log_entry(&DynValue::String("x".into())).is_none());
     }
 }
