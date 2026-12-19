@@ -14,12 +14,11 @@ use super::certs;
 /// Helper providing server and client QUIC endpoint construction.
 pub struct QuicTransport;
 
-/// Install the `ring` crypto provider as the process-level default for rustls.
-/// Idempotent — safe to call multiple times.
+/// The `ring` crypto provider for rustls configs.
 // ring is deprecated in rustls 0.23.48 (no post-quantum KX); aws-lc-rs would add a C/cmake build.
 #[allow(deprecated)]
-fn ensure_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 impl QuicTransport {
@@ -28,7 +27,6 @@ impl QuicTransport {
     /// If `cert_path`/`key_path` are specified the certificate is loaded from
     /// disk; otherwise a self-signed certificate is generated in memory.
     pub async fn bind(config: &QuicTransportConfig) -> Result<Endpoint, Error> {
-        ensure_crypto_provider();
         let (cert_chain, key): (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) =
             if let (Some(cert_path), Some(key_path)) = (&config.cert_path, &config.key_path) {
                 tracing::info!(cert = %cert_path, key = %key_path, "loading QUIC certificates");
@@ -38,7 +36,9 @@ impl QuicTransport {
                 certs::generate_self_signed()?
             };
 
-        let rustls_server = rustls::ServerConfig::builder()
+        let rustls_server = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
             .with_no_client_auth()
             .with_single_cert(cert_chain, key)
             .map_err(|e| Error::Config(format!("TLS config error: {e}")))?;
@@ -68,8 +68,9 @@ impl QuicTransport {
     /// Uses a `SkipServerVerification` TLS verifier — suitable for
     /// local-network connections to agents with self-signed certificates.
     pub async fn connect(addr: std::net::SocketAddr) -> Result<quinn::Connection, Error> {
-        ensure_crypto_provider();
-        let rustls_client = rustls::ClientConfig::builder()
+        let rustls_client = rustls::ClientConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
             .with_no_client_auth();

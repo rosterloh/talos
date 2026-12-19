@@ -9,6 +9,11 @@ updates:
       timezone: "Europe/London"
     target-branch: "dev"
     open-pull-requests-limit: 5
+    # fontique must match the version slint uses (see talos-viewer/Cargo.toml);
+    # bump it by hand together with a slint release that moves fontique.
+    ignore:
+      - dependency-name: "fontique"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       cargo-dependencies:
         patterns:
