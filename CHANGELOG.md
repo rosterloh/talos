@@ -43,6 +43,9 @@ those entries into the versioned section when a release is created.
 
 ### Changed
 
+- Dependency updates (serde, clap, toml, urdf-rs 0.10, rustls 0.23.48, slint
+  1.19.1 and others). `fontique` stays on 0.12 to match slint's copy.
+
 - Rework the native TUI as a restrained instrument console with shared semantic
   styles, full-row selection, explicit focus markers, simpler borders, bounded
   navigators, single-pane narrow layouts, contextual footers and scrollable help.
