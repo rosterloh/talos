@@ -45,6 +45,7 @@ jobs:
           python3 .github/scripts/test_coverage_report.py
           python3 .github/scripts/test_prepare_non_ros_workspace.py
           python3 .github/scripts/test_bump_version.py
+          python3 .github/scripts/test_changelog_release.py
 
       - name: Generate current coverage
         run: |
