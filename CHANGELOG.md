@@ -2,20 +2,17 @@
 
 All notable changes to Talos are recorded here.
 
-Future changes should be added under `[Unreleased]`. The release workflow moves
-those entries into the versioned section when a release is created.
+Add new entries as fragments in `changelog.d/` (see its README), not here. The
+release workflow moves the fragments and any `[Unreleased]` entries into the
+versioned section when a release is created.
 
 ## [Unreleased]
 
 ### Added
 
-- Optional `max_gap_ms` per subscription, alongside `expected_hz`. A topic is
-  reported OUT OF RANGE when two messages arrive further apart than the limit,
-  which catches stutter that the average rate hides.
-- Optional `[diagnostics]` config section. The agent then publishes the status
-  of every `expected_hz` topic as `diagnostic_msgs/DiagnosticArray` on
-  `/diagnostics` once a second (OK, OUT OF RANGE as WARN, STALE as STALE), for
-  `rqt_robot_monitor` and diagnostic aggregators.
+- CLI: `graph --dot` prints the ROS graph as Graphviz DOT (nodes as boxes,
+  topics as ellipses, publisher → topic → subscriber edges) for documentation
+  and bug reports.
 
 - TUI: `n` on the Log tab opens a prompt to filter entries by node name
   (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
@@ -55,6 +52,9 @@ those entries into the versioned section when a release is created.
   JSON output and the TUI edit footer. Adds `descriptor` to `ParamInfo`.
 
 ### Changed
+
+- Dependency updates (serde, clap, toml, urdf-rs 0.10, rustls 0.23.48, slint
+  1.19.1 and others). `fontique` stays on 0.12 to match slint's copy.
 
 - Rework the native TUI as a restrained instrument console with shared semantic
   styles, full-row selection, explicit focus markers, simpler borders, bounded
