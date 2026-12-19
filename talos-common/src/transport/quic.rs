@@ -16,6 +16,8 @@ pub struct QuicTransport;
 
 /// Install the `ring` crypto provider as the process-level default for rustls.
 /// Idempotent — safe to call multiple times.
+// ring is deprecated in rustls 0.23.48 (no post-quantum KX); aws-lc-rs would add a C/cmake build.
+#[allow(deprecated)]
 fn ensure_crypto_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
