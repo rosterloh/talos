@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 use tracing::info;
 
 use crate::conversions::message_type_entry;
+use crate::diagnostics::{self, DiagnosticsPublisher};
 use crate::{GraphHandle, JointPublisher};
 
 fn subscription_options<'a>(topic: &'a str, qos: &QosProfile) -> rclrs::PrimitiveOptions<'a> {
@@ -26,6 +27,7 @@ pub async fn run(
     bridge_tx: BridgeSender,
     joint_publisher: JointPublisher,
     graph_handle: GraphHandle,
+    diagnostics_publisher: DiagnosticsPublisher,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let context = rclrs::Context::default_from_env()?;
     let mut executor = context.create_basic_executor();
@@ -69,6 +71,14 @@ pub async fn run(
         let publisher = node.create_publisher::<sensor_msgs::msg::JointState>(&control.topic)?;
         info!(topic = %control.topic, "joint command publisher created");
         *joint_publisher.lock().await = Some(publisher);
+    }
+
+    if config.diagnostics.is_some() {
+        let publisher = node.create_publisher::<ros_env::diagnostic_msgs::msg::DiagnosticArray>(
+            diagnostics::TOPIC,
+        )?;
+        info!(topic = diagnostics::TOPIC, "diagnostics publisher created");
+        *diagnostics_publisher.lock().await = Some(publisher);
     }
 
     *graph_handle.lock().await = Some(Arc::clone(&node));

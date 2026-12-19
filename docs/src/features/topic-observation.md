@@ -80,12 +80,31 @@ Topics with an `expected_hz` in config also get a status:
 
 - **OK**: the smoothed rate is within `rate_tolerance_pct` of `expected_hz`.
 - **OUT OF RANGE**: it is not. The smoothed rate lags a real change by a few
-  seconds.
+  seconds. With `max_gap_ms`, also when the largest gap between two messages
+  that ended in the last one-second window is over the limit; a single stall
+  shows for that one window.
 - **STALE**: no message for two expected periods (at least one window). An
   expected topic is stale until its first message.
 
 The TUI colours the rate green or red and shows the status in the detail pane;
 `talos-cli hz` appends it to each line.
+
+### Diagnostics
+
+With `[diagnostics]` in config, the agent publishes a
+`diagnostic_msgs/DiagnosticArray` on `/diagnostics` once a second, with one
+`DiagnosticStatus` per topic that has an `expected_hz`:
+
+| Status | Level |
+| --- | --- |
+| OK | `OK` |
+| OUT OF RANGE | `WARN` |
+| STALE | `STALE` |
+
+Each status is named `talos_agent: <topic>`, its message is the status label,
+and its values are `rate_hz` and `expected_hz`, plus `gap_ms` and
+`max_gap_ms` when a gap limit is set. The header stamp uses the agent's wall
+clock, so it is wrong under simulated time.
 `talos-cli hz <topic>` prints them from the command line.
 
 The TUI keeps the latest value for each topic and renders on a fixed tick loop.

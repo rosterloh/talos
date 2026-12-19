@@ -62,8 +62,10 @@ fn test_config() -> Arc<AgentConfig> {
             qos: QosProfile::Default,
             expected_hz: None,
             rate_tolerance_pct: None,
+            max_gap_ms: None,
         }],
         control: None,
+        diagnostics: None,
         poses: HashMap::new(),
     })
 }
@@ -123,6 +125,7 @@ fn spawn_bridge(out_tx: std::sync::mpsc::Sender<Response>) {
                 bridge_tx,
                 joint_publisher,
                 graph_handle,
+                Arc::new(Mutex::new(None)),
             ));
 
             std::future::pending::<()>().await

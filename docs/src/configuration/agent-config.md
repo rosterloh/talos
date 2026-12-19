@@ -95,10 +95,27 @@ type = "sensor_msgs/msg/LaserScan"
 qos = "sensor_data"
 expected_hz = 10.0
 rate_tolerance_pct = 20.0
+max_gap_ms = 250
 ```
+
+`max_gap_ms` is optional and needs `expected_hz`. The topic is reported out of
+range when two messages arrive more than this many milliseconds apart, which
+catches stutter that the average rate hides.
 
 See [Rates](../features/topic-observation.md#rates) for how the status is
 derived.
+
+### Diagnostics
+
+Add an empty `[diagnostics]` table to publish the status of every topic with an
+`expected_hz` on `/diagnostics`, for `rqt_robot_monitor` and diagnostic
+aggregators:
+
+```toml
+[diagnostics]
+```
+
+See [Diagnostics](../features/topic-observation.md#diagnostics).
 
 ## Joint Control
 

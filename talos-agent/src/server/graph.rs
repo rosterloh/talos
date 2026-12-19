@@ -200,6 +200,7 @@ mod tests {
                     qos: QosProfile::Default,
                     expected_hz: None,
                     rate_tolerance_pct: None,
+                    max_gap_ms: None,
                 },
                 SubscriptionConfig {
                     topic: "/a".into(),
@@ -207,6 +208,7 @@ mod tests {
                     qos: QosProfile::SensorData,
                     expected_hz: None,
                     rate_tolerance_pct: None,
+                    max_gap_ms: None,
                 },
             ],
             ..Default::default()
