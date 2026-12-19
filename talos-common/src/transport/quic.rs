@@ -38,7 +38,7 @@ impl QuicTransport {
 
         let rustls_server = rustls::ServerConfig::builder_with_provider(crypto_provider())
             .with_safe_default_protocol_versions()
-            .map_err(|e| Error::Config(format!("TLS config error: {e}")))?
+            .expect("ring supports the default TLS versions")
             .with_no_client_auth()
             .with_single_cert(cert_chain, key)
             .map_err(|e| Error::Config(format!("TLS config error: {e}")))?;
@@ -70,7 +70,7 @@ impl QuicTransport {
     pub async fn connect(addr: std::net::SocketAddr) -> Result<quinn::Connection, Error> {
         let rustls_client = rustls::ClientConfig::builder_with_provider(crypto_provider())
             .with_safe_default_protocol_versions()
-            .map_err(|e| Error::Config(format!("TLS config error: {e}")))?
+            .expect("ring supports the default TLS versions")
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(SkipServerVerification))
             .with_no_client_auth();
