@@ -2,8 +2,9 @@
 
 All notable changes to Talos are recorded here.
 
-Future changes should be added under `[Unreleased]`. The release workflow moves
-those entries into the versioned section when a release is created.
+Add new entries as fragments in `changelog.d/` (see its README), not here. The
+release workflow moves the fragments and any `[Unreleased]` entries into the
+versioned section when a release is created.
 
 ## [Unreleased]
 

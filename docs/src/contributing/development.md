@@ -6,8 +6,8 @@
 Create feature branches from `dev` and open pull requests back into `dev`.
 
 When `dev` is ready to release, open a pull request from `dev` to `main`.
-Merging that pull request runs the version bump workflow, promotes
-`CHANGELOG.md` entries from `[Unreleased]`, and creates the GitHub release. Add
+Merging that pull request runs the version bump workflow, collects the
+`changelog.d/` fragments into a new `CHANGELOG.md` section, and creates the GitHub release. Add
 `version:minor` or `version:major` to the `dev` -> `main` pull request when the
 release should be larger than a patch bump.
 
@@ -115,4 +115,7 @@ Use Rustdoc for item-level API details.
 ## Changelog
 
 User-facing code, behavior, documentation, CI, or configuration changes should
-be recorded under `[Unreleased]` in `CHANGELOG.md`.
+be recorded as a fragment in `changelog.d/`, named `<name>.<type>.md` with type
+`added`, `changed`, `deprecated`, `removed`, `fixed` or `security`. Editing
+`CHANGELOG.md` directly makes every open pull request conflict; the release
+workflow assembles it from the fragments. See `changelog.d/README.md`.
