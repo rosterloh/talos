@@ -20,3 +20,4 @@ tracing-subscriber = { workspace = true }
 futures-util = { version = "0.3.34", features = ["sink"] }
 libc = "0.2.191"
 base64 = "0.23.1"
+mcap = { version = "0.26.0", default-features = false }

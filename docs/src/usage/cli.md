@@ -41,6 +41,30 @@ talos-cli echo /joint_states --count 5
 `echo` subscribes to the requested topic before waiting for data. A count of
 zero means unlimited output.
 
+## Record Topics
+
+```bash
+talos-cli record /joint_states /scan -o out.mcap
+```
+
+`record` writes the topics to an [MCAP](https://mcap.dev/) file until Ctrl-C,
+which finishes the file. Foxglove and the `mcap` CLI can open it. Recording
+happens on the client, so nothing extra runs on the robot. Every topic must be in
+the agent's `[[subscriptions]]`, and an existing output file is never
+overwritten. If the connection drops, `record` finishes the file with what it
+has and exits non-zero.
+
+- Messages are JSON, converted as described under [JSON Output](#json-output).
+  In particular, NaN and infinite floats are recorded as `null`.
+- Log and publish time are both the message's stamp, or the client's receive
+  time for unstamped types. Under simulated time the two clocks differ, so avoid
+  mixing stamped and unstamped topics in one file.
+- Each channel's JSON schema is inferred from the topic's first message. An
+  array that is empty in that message is missing from the schema, but later
+  elements are still recorded.
+- The file is not compressed; `mcap compress` can do that afterwards.
+- Frames the agent drops because the client fell behind are not in the file.
+
 ## Topic Rate
 
 ```bash
@@ -105,8 +129,8 @@ tools such as `jq`:
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
 | `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped}` object per line per second |
 
-`set-param` and `graph` ignore `--json`; errors still go to stderr with a
-non-zero exit.
+`set-param`, `graph` and `record` ignore `--json`; errors still go to stderr
+with a non-zero exit.
 
 ```bash
 talos-cli --json echo /joint_states --count 1 | jq '.data.position'
