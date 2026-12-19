@@ -115,6 +115,6 @@ mdbook serve docs
 
 ## Changelog Discipline
 
-- Always describe code, behavior, documentation, CI, or configuration changes in `CHANGELOG.md` under `[Unreleased]`.
-- Keep changelog entries concise and user-facing. Use sections such as `Added`, `Changed`, `Fixed`, `Removed`, or `Security`.
+- Always describe code, behavior, documentation, CI, or configuration changes in a fragment `changelog.d/<name>.<type>.md` (type: `added`, `changed`, `deprecated`, `removed`, `fixed`, `security`; see `changelog.d/README.md`). Do not edit `CHANGELOG.md` directly; the release workflow assembles it.
+- Keep changelog entries concise and user-facing.
 - Do not edit dated release sections manually unless you are doing release maintenance.
