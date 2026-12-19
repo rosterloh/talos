@@ -25,7 +25,7 @@ struct Cli {
     #[arg(long, global = true)]
     remote: Option<String>,
 
-    /// Print machine-readable JSON (ignored by set-param and record)
+    /// Print machine-readable JSON (ignored by set-param, graph and record)
     #[arg(long, global = true)]
     json: bool,
 
@@ -39,6 +39,12 @@ enum Command {
     ListTopics,
     /// List ROS 2 nodes
     ListNodes,
+    /// Print the node/topic graph
+    Graph {
+        /// Output Graphviz DOT, e.g. `talos graph --dot | dot -Tsvg > graph.svg`
+        #[arg(long, required = true)]
+        dot: bool,
+    },
     /// Echo live data from a topic
     Echo {
         /// Topic name to echo
@@ -139,6 +145,7 @@ async fn run_with_client<C: ProtocolClient>(
     match command {
         Command::ListTopics => commands::topics::list(&mut client, json).await?,
         Command::ListNodes => commands::nodes::list(&mut client, json).await?,
+        Command::Graph { dot: _ } => commands::graph::dot(&mut client).await?,
         Command::Echo { topic, count } => {
             commands::echo::run(&mut client, topic, count, json).await?
         }

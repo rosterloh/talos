@@ -2,16 +2,17 @@
 
 All notable changes to Talos are recorded here.
 
-Future changes should be added under `[Unreleased]`. The release workflow moves
-those entries into the versioned section when a release is created.
+Add new entries as fragments in `changelog.d/` (see its README), not here. The
+release workflow moves the fragments and any `[Unreleased]` entries into the
+versioned section when a release is created.
 
 ## [Unreleased]
 
 ### Added
 
-- `talos-cli record <topics...> -o out.mcap` records topics on the client to an
-  MCAP file (JSON messages with a JSON schema per channel) that Foxglove and the
-  `mcap` CLI can open. Ctrl-C finishes the file.
+- CLI: `graph --dot` prints the ROS graph as Graphviz DOT (nodes as boxes,
+  topics as ellipses, publisher → topic → subscriber edges) for documentation
+  and bug reports.
 
 - TUI: `n` on the Log tab opens a prompt to filter entries by node name
   (case-insensitive substring; Enter applies, Esc cancels, empty clears). The
@@ -51,6 +52,9 @@ those entries into the versioned section when a release is created.
   JSON output and the TUI edit footer. Adds `descriptor` to `ParamInfo`.
 
 ### Changed
+
+- Dependency updates (serde, clap, toml, urdf-rs 0.10, rustls 0.23.48, slint
+  1.19.1 and others). `fontique` stays on 0.12 to match slint's copy.
 
 - Rework the native TUI as a restrained instrument console with shared semantic
   styles, full-row selection, explicit focus markers, simpler borders, bounded

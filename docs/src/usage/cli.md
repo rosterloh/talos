@@ -20,6 +20,18 @@ talos-cli list-nodes
 This asks the agent for discovered ROS 2 nodes and prints their names and
 namespaces.
 
+## Graph Export
+
+```bash
+talos-cli graph --dot > graph.dot
+dot -Tsvg graph.dot > graph.svg
+```
+
+`graph --dot` prints the ROS graph as [Graphviz](https://graphviz.org/) DOT,
+built from the same node data as `list-nodes`: nodes are boxes, topics are
+ellipses, and edges run publisher → topic → subscriber. Services are not drawn.
+`--dot` is required; it is the only format so far.
+
 ## Echo Topic Data
 
 ```bash
@@ -117,7 +129,8 @@ tools such as `jq`:
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
 | `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped}` object per line per second |
 
-`set-param` and `record` ignore `--json`; errors still go to stderr with a non-zero exit.
+`set-param`, `graph` and `record` ignore `--json`; errors still go to stderr
+with a non-zero exit.
 
 ```bash
 talos-cli --json echo /joint_states --count 1 | jq '.data.position'
