@@ -1,5 +1,7 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -55,16 +57,217 @@ impl Default for UdsTransportConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuicTransportConfig {
     pub bind_addr: String,
+    /// The agent's certificate and private key, PEM or DER.
     pub cert_path: Option<String>,
     pub key_path: Option<String>,
+    /// Certificates of the clients that may connect.
+    #[serde(default)]
+    pub allowed_clients: Vec<CertFingerprint>,
+    /// Accept any client, without authentication.
+    #[serde(default)]
+    pub insecure: bool,
 }
 
 impl Default for QuicTransportConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "0.0.0.0:4433".into(),
+            bind_addr: "127.0.0.1:4433".into(),
             cert_path: None,
             key_path: None,
+            allowed_clients: Vec::new(),
+            insecure: false,
+        }
+    }
+}
+
+impl QuicTransportConfig {
+    pub fn validate(&self) -> Result<(), Error> {
+        let fail = |msg: &str| Err(Error::Config(format!("transport.quic: {msg}")));
+        if self.cert_path.is_some() != self.key_path.is_some() {
+            return fail("cert_path and key_path must be set together");
+        }
+        if self.insecure {
+            if !self.allowed_clients.is_empty() {
+                return fail("insecure = true would ignore allowed_clients; remove one of them");
+            }
+            return Ok(());
+        }
+        if self.cert_path.is_none() {
+            return fail(
+                "cert_path and key_path are required; create them with `talos-cli gen-cert`, \
+                 or set insecure = true to accept any client",
+            );
+        }
+        if self.allowed_clients.is_empty() {
+            return fail(
+                "allowed_clients is empty, so no client could connect; list each client \
+                 certificate's SHA-256 fingerprint, or set insecure = true to accept any client",
+            );
+        }
+        Ok(())
+    }
+}
+
+/// SHA-256 of a DER-encoded certificate, as `openssl x509 -fingerprint -sha256` prints it.
+///
+/// Parses 64 hex digits, optionally colon-separated or prefixed with `sha256:`.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CertFingerprint(pub [u8; 32]);
+
+impl FromStr for CertFingerprint {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Error> {
+        let bad = || {
+            Error::Config(format!(
+                "invalid certificate fingerprint '{s}': expected a SHA-256 as 64 hex digits"
+            ))
+        };
+        let lower = s.trim().to_ascii_lowercase();
+        let hex = lower.strip_prefix("sha256:").unwrap_or(&lower);
+        let digits = hex
+            .chars()
+            .filter(|c| *c != ':')
+            .map(|c| c.to_digit(16).map(|d| d as u8))
+            .collect::<Option<Vec<u8>>>()
+            .ok_or_else(bad)?;
+        if digits.len() != 64 {
+            return Err(bad());
+        }
+        let mut bytes = [0; 32];
+        for (byte, [hi, lo]) in bytes.iter_mut().zip(digits.as_chunks().0) {
+            *byte = hi << 4 | lo;
+        }
+        Ok(Self(bytes))
+    }
+}
+
+impl TryFrom<String> for CertFingerprint {
+    type Error = Error;
+
+    fn try_from(s: String) -> Result<Self, Error> {
+        s.parse()
+    }
+}
+
+impl From<CertFingerprint> for String {
+    fn from(f: CertFingerprint) -> Self {
+        f.to_string()
+    }
+}
+
+impl fmt::Display for CertFingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("sha256:")?;
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
+impl fmt::Debug for CertFingerprint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+/// Client-side config file (`client.toml`) of the CLI and TUI.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClientConfig {
+    pub quic: QuicClientSettings,
+}
+
+/// `[quic]`: how a client proves who it is, and which agents it trusts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuicClientSettings {
+    /// The client's certificate and private key, PEM or DER.
+    pub cert_path: Option<PathBuf>,
+    pub key_path: Option<PathBuf>,
+    /// Certificates of the agents to trust.
+    pub server_fingerprints: Vec<CertFingerprint>,
+    /// CA that signs the agents' certificates; the alternative to `server_fingerprints`.
+    pub server_ca_path: Option<PathBuf>,
+    /// Name to expect in a CA-signed certificate. Defaults to the address dialled.
+    pub server_name: Option<String>,
+    /// Accept any agent certificate.
+    pub insecure: bool,
+}
+
+impl ClientConfig {
+    /// `$XDG_CONFIG_HOME/talos/client.toml`, or `~/.config/talos/client.toml`.
+    pub fn default_path() -> Option<PathBuf> {
+        let dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))?;
+        Some(dir.join("talos/client.toml"))
+    }
+
+    /// Load `path`, or the default path when `None`. Relative paths inside the
+    /// file are resolved against its directory.
+    pub fn load(path: Option<&Path>) -> Result<Self, Error> {
+        let path = match path {
+            Some(p) => p.to_path_buf(),
+            None => Self::default_path().ok_or_else(|| {
+                Error::Config("HOME is not set; pass the client config explicitly".into())
+            })?,
+        };
+        let in_file = |e: String| Error::Config(format!("client config {}: {e}", path.display()));
+        let contents = std::fs::read_to_string(&path).map_err(|e| {
+            in_file(format!(
+                "{e}; QUIC needs client credentials, see \"QUIC Client Config\" in the Talos docs"
+            ))
+        })?;
+        let mut config: Self = toml::from_str(&contents).map_err(|e| in_file(e.to_string()))?;
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let quic = &mut config.quic;
+        for p in [
+            &mut quic.cert_path,
+            &mut quic.key_path,
+            &mut quic.server_ca_path,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            *p = dir.join(&*p);
+        }
+        quic.validate().map_err(|e| match e {
+            Error::Config(msg) => in_file(msg),
+            e => e,
+        })?;
+        Ok(config)
+    }
+}
+
+impl QuicClientSettings {
+    pub fn validate(&self) -> Result<(), Error> {
+        let fail = |msg: &str| Err(Error::Config(format!("quic: {msg}")));
+        if self.cert_path.is_some() != self.key_path.is_some() {
+            return fail("cert_path and key_path must be set together");
+        }
+        let pinned = !self.server_fingerprints.is_empty();
+        if self.insecure {
+            if pinned || self.server_ca_path.is_some() {
+                return fail(
+                    "insecure = true would ignore server_fingerprints and server_ca_path; \
+                     remove one or the other",
+                );
+            }
+            return Ok(());
+        }
+        if self.cert_path.is_none() {
+            return fail(
+                "cert_path and key_path are required; create them with `talos-cli gen-cert`",
+            );
+        }
+        match (pinned, self.server_ca_path.is_some()) {
+            (true, true) => fail("set server_fingerprints or server_ca_path, not both"),
+            (false, false) => fail(
+                "set server_fingerprints (the agent logs its own at startup) or server_ca_path, \
+                 or set insecure = true to trust any agent",
+            ),
+            _ => Ok(()),
         }
     }
 }
@@ -152,6 +355,9 @@ impl AgentConfig {
     }
 
     fn validate(&self) -> Result<(), Error> {
+        if let Some(quic) = &self.transport.quic {
+            quic.validate()?;
+        }
         if let Some(control) = &self.control {
             if control.heartbeat_window_ms == 0 {
                 return Err(Error::Config(
@@ -296,6 +502,94 @@ mod tests {
             let config: AgentConfig = toml::from_str(&format!("{sub}{bad}")).unwrap();
             assert!(config.validate().is_err(), "{bad}");
         }
+    }
+
+    const HEX: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    #[test]
+    fn fingerprint_accepts_openssl_and_plain_forms() {
+        let plain: CertFingerprint = HEX.parse().unwrap();
+        assert_eq!(plain.0[1], 0x11);
+        assert_eq!(plain.to_string(), format!("sha256:{HEX}"));
+        let colons = HEX
+            .to_uppercase()
+            .as_bytes()
+            .chunks(2)
+            .map(|p| std::str::from_utf8(p).unwrap().to_string())
+            .collect::<Vec<_>>()
+            .join(":");
+        assert_eq!(plain, colons.parse().unwrap());
+        assert_eq!(plain, plain.to_string().parse().unwrap());
+        for bad in ["", "abcd", &HEX[1..], &HEX.replace('f', "g")] {
+            let err = bad.parse::<CertFingerprint>().unwrap_err().to_string();
+            assert!(err.contains("64 hex digits"), "{err}");
+        }
+    }
+
+    #[test]
+    fn quic_requires_credentials_or_an_explicit_insecure() {
+        let check = |body: &str| {
+            let toml = format!("[transport.quic]\nbind_addr = \"127.0.0.1:0\"\n{body}");
+            toml::from_str::<AgentConfig>(&toml)
+                .map_err(|e| e.to_string())
+                .and_then(|c| c.validate().map_err(|e| e.to_string()))
+        };
+        let keys = "cert_path = \"c\"\nkey_path = \"k\"\n";
+        let allow = format!("allowed_clients = [\"{HEX}\"]\n");
+
+        check(&format!("{keys}{allow}")).unwrap();
+        check("insecure = true\n").unwrap();
+        for (body, expected) in [
+            (String::new(), "cert_path"),
+            (allow.clone(), "cert_path"),
+            (keys.to_string(), "allowed_clients"),
+            ("cert_path = \"c\"\ninsecure = true\n".into(), "together"),
+            (format!("{allow}insecure = true\n"), "insecure"),
+            (
+                format!("{keys}allowed_clients = [\"nope\"]\n"),
+                "invalid certificate fingerprint 'nope'",
+            ),
+        ] {
+            let err = check(&body).unwrap_err();
+            assert!(err.contains(expected), "{body}: {err}");
+        }
+    }
+
+    #[test]
+    fn client_config_resolves_paths_and_requires_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("client.toml");
+        let load = |body: &str| {
+            std::fs::write(&path, format!("[quic]\n{body}")).unwrap();
+            ClientConfig::load(Some(&path)).map_err(|e| e.to_string())
+        };
+        let keys = "cert_path = \"cert.pem\"\nkey_path = \"/abs/key.pem\"\n";
+        let pin = format!("server_fingerprints = [\"{HEX}\"]\n");
+        let ca = "server_ca_path = \"ca.pem\"\n";
+
+        let quic = load(&format!("{keys}{pin}")).unwrap().quic;
+        assert_eq!(quic.cert_path.unwrap(), dir.path().join("cert.pem"));
+        assert_eq!(quic.key_path.unwrap(), Path::new("/abs/key.pem"));
+        load(&format!("{keys}{ca}")).unwrap();
+        load("insecure = true\n").unwrap();
+        for (body, expected) in [
+            (String::new(), "cert_path"),
+            (pin.clone(), "cert_path"),
+            (keys.to_string(), "server_fingerprints"),
+            (format!("{keys}{pin}{ca}"), "not both"),
+            (format!("{pin}insecure = true\n"), "insecure"),
+            (
+                format!("{keys}server_fingerprints = [\"nope\"]\n"),
+                "invalid certificate fingerprint 'nope'",
+            ),
+        ] {
+            let err = load(&body).unwrap_err();
+            assert!(err.contains(expected), "{body}: {err}");
+            assert!(err.contains("client.toml"), "{err}");
+        }
+
+        let err = ClientConfig::load(Some(&dir.path().join("absent.toml"))).unwrap_err();
+        assert!(err.to_string().contains("absent.toml"), "{err}");
     }
 
     #[test]

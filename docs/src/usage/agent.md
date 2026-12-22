@@ -22,7 +22,9 @@ On startup, the agent:
 5. Waits for clients to connect and subscribe.
 
 If neither UDS nor QUIC is configured, the agent logs an error and exits without
-serving clients.
+serving clients. It also refuses to start when QUIC is configured without
+[credentials](../configuration/agent-config.md#quic-config). With QUIC enabled,
+it logs the fingerprint of its certificate, for the client config.
 
 ## ROS 2 Environment
 

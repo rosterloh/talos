@@ -11,7 +11,7 @@ issue tracker.
 
 ## Protocol And Transport
 
-- Add authenticated QUIC connections for untrusted or shared networks.
+- Split read-only from mutating permissions for QUIC clients.
 - Document and tune QUIC stream limits for large topic sets.
 - Improve reconnect behavior and error reporting for remote clients.
 

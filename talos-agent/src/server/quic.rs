@@ -38,22 +38,23 @@ pub async fn run_quic(
     info!(addr = %quic_cfg.bind_addr, "listening for QUIC clients");
 
     while let Some(incoming) = endpoint.accept().await {
-        let connection = match incoming.await {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("QUIC incoming connection failed: {e}");
-                continue;
-            }
-        };
-
         let config = Arc::clone(&config);
         let router = Arc::clone(&router);
         let joint_pub = Arc::clone(&joint_publisher);
         let graph = Arc::clone(&graph_handle);
         let control = Arc::clone(&control);
 
-        info!("QUIC client connected from {}", connection.remote_address());
+        // The TLS handshake runs in the task, so a stalled peer can't block others.
         tokio::spawn(async move {
+            let remote = incoming.remote_address();
+            let connection = match incoming.await {
+                Ok(c) => c,
+                Err(e) => {
+                    warn!("QUIC connection from {remote} refused: {e}");
+                    return;
+                }
+            };
+            info!("QUIC client connected from {remote}");
             handle_quic_client(connection, config, router, joint_pub, graph, control).await;
         });
     }

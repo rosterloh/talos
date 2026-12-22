@@ -5956,6 +5956,7 @@ dependencies = [
  "futures-util",
  "quinn",
  "rcgen",
+ "ring",
  "rustls",
  "serde",
  "tempfile",

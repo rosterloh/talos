@@ -32,11 +32,7 @@ QUIC is for remote observation and control across a network. It is built with
 cargo build --features quic
 ```
 
-The default QUIC bind address is:
-
-```text
-0.0.0.0:4433
-```
+There is no implicit QUIC listener: `bind_addr` must be set in the agent config.
 
 QUIC uses one bidirectional control stream and server-initiated unidirectional
 streams for topic data. This gives each topic independent stream flow control
@@ -44,12 +40,21 @@ and avoids mixing all topic data into one stream.
 
 ## Security Posture
 
-Current QUIC support is designed for trusted local networks. If no certificate
-paths are configured, the agent generates a self-signed certificate at startup.
-Clients use an insecure verifier so they can connect to that certificate.
+QUIC uses mutual TLS. The agent requires a client certificate and checks its
+fingerprint against `allowed_clients`. The client checks the agent's certificate
+against pinned fingerprints or a CA file. Both sides verify the handshake
+signature, which proves that the peer holds the certificate's private key.
+Without credentials, the agent does not start and the client does not connect,
+unless `insecure = true` is set.
 
-Do not treat the current QUIC mode as suitable for untrusted networks. Proper
-certificate verification and authentication are future work.
+In TLS 1.3 the client finishes its handshake before the agent has checked the
+client certificate, so a refused client sees the connection close during the
+`Hello` exchange.
+
+Every allowed client has full access, including joint control and parameters.
+See [QUIC Config](../configuration/agent-config.md#quic-config) for setup.
+
+UDS has no authentication of its own; access is governed by the socket file.
 
 ## Choosing A Transport
 

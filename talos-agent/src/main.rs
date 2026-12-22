@@ -46,6 +46,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    #[cfg(feature = "quic")]
+    if let Some(quic) = &config.transport.quic {
+        if quic.insecure {
+            tracing::warn!(
+                "transport.quic.insecure is set: anyone who can reach {} can read topics, \
+                 set parameters and move joints",
+                quic.bind_addr
+            );
+        }
+        // Checked here as well as in the listener, so bad files fail the start.
+        if let (Some(cert), Some(key)) = (&quic.cert_path, &quic.key_path) {
+            use talos_common::transport::certs;
+            let (chain, _) = certs::load_cert_and_key(cert, key)?;
+            info!(
+                "agent certificate fingerprint (for server_fingerprints): {}",
+                certs::fingerprint(&chain[0])
+            );
+        }
+    }
+
     let mut topic_router = TopicRouter::new();
     for sub in &config.subscriptions {
         if let Some(hz) = sub.expected_hz {

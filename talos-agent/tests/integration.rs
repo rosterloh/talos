@@ -26,6 +26,34 @@ use talos_agent::router::TopicRouter;
 use talos_agent::server::{ControlHandle, RouterHandle};
 use talos_agent::{GraphHandle, JointPublisher};
 
+/// An agent config and client settings that trust each other's certificate.
+#[cfg(feature = "quic")]
+fn quic_credentials() -> (
+    TempDir,
+    talos_common::config::QuicTransportConfig,
+    talos_common::config::QuicClientSettings,
+) {
+    use talos_common::transport::certs::write_self_signed;
+    let dir = tempfile::tempdir().unwrap();
+    let (agent, client) = (dir.path().join("agent"), dir.path().join("client"));
+    let agent_fingerprint = write_self_signed(&agent).unwrap();
+    let client_fingerprint = write_self_signed(&client).unwrap();
+    let config = talos_common::config::QuicTransportConfig {
+        bind_addr: "127.0.0.1:0".to_string(),
+        cert_path: Some(agent.join("cert.pem").display().to_string()),
+        key_path: Some(agent.join("key.pem").display().to_string()),
+        allowed_clients: vec![client_fingerprint],
+        insecure: false,
+    };
+    let settings = talos_common::config::QuicClientSettings {
+        cert_path: Some(client.join("cert.pem")),
+        key_path: Some(client.join("key.pem")),
+        server_fingerprints: vec![agent_fingerprint],
+        ..Default::default()
+    };
+    (dir, config, settings)
+}
+
 /// Minimal `AgentConfig` with two configured subscriptions.
 fn test_config_uds(socket_path: &str) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
@@ -521,7 +549,7 @@ async fn uds_logger_level_round_trip_against_live_node() {
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_list_poses_returns_configured_poses() {
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::session::QuicProtocolClient;
     use talos_common::transport::quic::QuicTransport;
 
@@ -533,11 +561,7 @@ async fn quic_list_poses_returns_configured_poses() {
         .into_owned();
 
     let mut config = (*test_config_uds(&path)).clone();
-    config.transport.quic = Some(QuicTransportConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        cert_path: None,
-        key_path: None,
-    });
+    config.transport.quic = Some(quic_config);
     let config = Arc::new(config);
     let router = make_router();
 
@@ -571,7 +595,7 @@ async fn quic_list_poses_returns_configured_poses() {
 
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    let mut client = QuicProtocolClient::connect(&quic_addr.to_string())
+    let mut client = QuicProtocolClient::connect(&quic_addr.to_string(), &quic_settings)
         .await
         .unwrap();
     let response = client.request(Request::ListPoses).await.unwrap();
@@ -591,7 +615,7 @@ async fn quic_list_poses_returns_configured_poses() {
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_client_subscribes_and_receives_data() {
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::session::QuicProtocolClient;
     use talos_common::transport::quic::QuicTransport;
 
@@ -601,11 +625,7 @@ async fn quic_client_subscribes_and_receives_data() {
     let config = Arc::new(AgentConfig {
         transport: TransportSettings {
             uds: Some(UdsTransportConfig { socket_path: path }),
-            quic: Some(QuicTransportConfig {
-                bind_addr: "127.0.0.1:0".to_string(),
-                cert_path: None,
-                key_path: None,
-            }),
+            quic: Some(quic_config),
         },
         subscriptions: vec![SubscriptionConfig {
             topic: "/odom".to_string(),
@@ -654,7 +674,7 @@ async fn quic_client_subscribes_and_receives_data() {
 
     tokio::time::sleep(Duration::from_millis(80)).await;
 
-    let mut client = QuicProtocolClient::connect(&quic_addr.to_string())
+    let mut client = QuicProtocolClient::connect(&quic_addr.to_string(), &quic_settings)
         .await
         .unwrap();
     client.subscribe(&["/odom".to_string()]).await.unwrap();
@@ -677,18 +697,14 @@ async fn quic_client_subscribes_and_receives_data() {
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_client_receives_frames_above_8_mib() {
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::session::QuicProtocolClient;
     use talos_common::transport::quic::QuicTransport;
 
     let config = Arc::new(AgentConfig {
         transport: TransportSettings {
             uds: None,
-            quic: Some(QuicTransportConfig {
-                bind_addr: "127.0.0.1:0".to_string(),
-                cert_path: None,
-                key_path: None,
-            }),
+            quic: Some(quic_config),
         },
         subscriptions: vec![SubscriptionConfig {
             topic: "/cloud".to_string(),
@@ -728,7 +744,7 @@ async fn quic_client_receives_frames_above_8_mib() {
         });
     }
 
-    let mut client = QuicProtocolClient::connect(&quic_addr.to_string())
+    let mut client = QuicProtocolClient::connect(&quic_addr.to_string(), &quic_settings)
         .await
         .unwrap();
     client.subscribe(&["/cloud".to_string()]).await.unwrap();
@@ -753,7 +769,7 @@ async fn quic_client_receives_frames_above_8_mib() {
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn dual_mode_agent_serves_uds_and_quic() {
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::session::QuicProtocolClient;
     use talos_common::transport::quic::QuicTransport;
 
@@ -765,11 +781,7 @@ async fn dual_mode_agent_serves_uds_and_quic() {
             uds: Some(UdsTransportConfig {
                 socket_path: path.clone(),
             }),
-            quic: Some(QuicTransportConfig {
-                bind_addr: "127.0.0.1:0".to_string(),
-                cert_path: None,
-                key_path: None,
-            }),
+            quic: Some(quic_config),
         },
         subscriptions: vec![SubscriptionConfig {
             topic: "/odom".to_string(),
@@ -832,7 +844,7 @@ async fn dual_mode_agent_serves_uds_and_quic() {
     let mut uds = UdsProtocolClient::connect(&path).await.unwrap();
     uds.subscribe(&["/odom".to_string()]).await.unwrap();
 
-    let mut quic = QuicProtocolClient::connect(&quic_addr.to_string())
+    let mut quic = QuicProtocolClient::connect(&quic_addr.to_string(), &quic_settings)
         .await
         .unwrap();
     quic.subscribe(&["/odom".to_string()]).await.unwrap();
@@ -917,18 +929,14 @@ async fn uds_oversized_frame_is_dropped_without_disconnecting() {
 #[tokio::test]
 async fn quic_stalled_topic_stream_does_not_block_control() {
     use futures_util::{SinkExt, StreamExt};
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::protocol::codec::BincodeCodec;
     use talos_common::transport::quic::QuicTransport;
     use tokio_util::codec::{FramedRead, FramedWrite};
 
     let mut config = (*test_config_uds("/unused.sock")).clone();
     config.transport.uds = None;
-    config.transport.quic = Some(QuicTransportConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        cert_path: None,
-        key_path: None,
-    });
+    config.transport.quic = Some(quic_config);
     let config = Arc::new(config);
     let router = make_router();
     let endpoint = QuicTransport::bind(config.transport.quic.as_ref().unwrap())
@@ -956,7 +964,7 @@ async fn quic_stalled_topic_stream_does_not_block_control() {
     }
 
     // Raw client that never accepts its data streams.
-    let conn = QuicTransport::connect(addr).await.unwrap();
+    let conn = QuicTransport::connect(addr, &quic_settings).await.unwrap();
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     talos_common::protocol::hello::client_handshake(&mut recv, &mut send)
         .await
@@ -1135,18 +1143,14 @@ async fn uds_agent_answers_and_drops_a_client_on_another_protocol_version() {
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_agent_answers_a_client_on_another_protocol_version() {
-    use talos_common::config::QuicTransportConfig;
+    let (_certs, quic_config, quic_settings) = quic_credentials();
     use talos_common::protocol::codec::{from_slice, to_vec};
     use talos_common::protocol::hello::{Hello, PROTOCOL_VERSION};
     use talos_common::transport::quic::QuicTransport;
 
     let mut config = (*test_config_uds("/unused.sock")).clone();
     config.transport.uds = None;
-    config.transport.quic = Some(QuicTransportConfig {
-        bind_addr: "127.0.0.1:0".to_string(),
-        cert_path: None,
-        key_path: None,
-    });
+    config.transport.quic = Some(quic_config);
     let config = Arc::new(config);
     let endpoint = QuicTransport::bind(config.transport.quic.as_ref().unwrap())
         .await
@@ -1169,7 +1173,7 @@ async fn quic_agent_answers_a_client_on_another_protocol_version() {
         }
     });
 
-    let conn = QuicTransport::connect(addr).await.unwrap();
+    let conn = QuicTransport::connect(addr, &quic_settings).await.unwrap();
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
     let hello = to_vec(&Hello {
         version: PROTOCOL_VERSION + 1,
@@ -1525,4 +1529,49 @@ async fn uds_agent_holds_joints_when_the_controlling_client_disconnects() {
     assert!(dropped.elapsed() < HOLD_WINDOW);
     assert_eq!(hold.position, [0.1, 0.2]);
     feed.abort();
+}
+
+/// A peer that starts a TLS handshake and goes silent must not keep an
+/// authenticated client waiting.
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_stalled_handshake_does_not_block_other_clients() {
+    let (_certs, mut quic_config, quic_settings) = quic_credentials();
+    let agent_addr = {
+        let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap()
+    };
+    quic_config.bind_addr = agent_addr.to_string();
+    let mut config = (*test_config_uds("unused")).clone();
+    config.transport.quic = Some(quic_config);
+    let server = tokio::spawn(talos_agent::server::run_quic(
+        Arc::new(config),
+        make_router(),
+        make_joint_publisher(),
+        make_graph_handle(),
+        make_control(),
+    ));
+
+    // One-way relay: the agent gets the first packet, its answers go nowhere.
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let relay_addr = relay.local_addr().unwrap();
+    let settings = quic_settings.clone();
+    let stalled = tokio::spawn(async move {
+        talos_common::transport::quic::QuicTransport::connect(relay_addr, &settings).await
+    });
+    let mut packet = [0; 2048];
+    let (len, _) = relay.recv_from(&mut packet).await.unwrap();
+    relay.send_to(&packet[..len], agent_addr).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        talos_common::session::QuicProtocolClient::connect(&agent_addr.to_string(), &quic_settings),
+    )
+    .await
+    .expect("blocked by the stalled handshake")
+    .unwrap();
+    assert!(!stalled.is_finished());
+    stalled.abort();
+    server.abort();
 }

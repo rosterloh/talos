@@ -19,6 +19,7 @@ pub enum ClientConfig {
     #[cfg(feature = "quic")]
     Quic {
         addr: String,
+        settings: talos_common::config::QuicClientSettings,
     },
 }
 
@@ -49,8 +50,8 @@ pub async fn run(
                 }
             }
             #[cfg(feature = "quic")]
-            ClientConfig::Quic { addr } => {
-                match talos_common::session::QuicProtocolClient::connect(addr).await {
+            ClientConfig::Quic { addr, settings } => {
+                match talos_common::session::QuicProtocolClient::connect(addr, settings).await {
                     Ok(client) => {
                         {
                             let mut s = state.lock().unwrap();

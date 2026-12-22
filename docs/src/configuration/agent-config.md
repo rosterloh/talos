@@ -16,13 +16,102 @@ QUIC requires building with the `quic` feature:
 
 ```toml
 [transport.quic]
-bind_addr = "0.0.0.0:4433"
-# cert_path = "/path/to/cert.der"
-# key_path = "/path/to/key.der"
+bind_addr = "192.168.1.50:4433"
+cert_path = "/etc/talos/cert.pem"
+key_path = "/etc/talos/key.pem"
+allowed_clients = [
+  "sha256:<fingerprint of a client certificate>",
+]
 ```
 
-If `cert_path` and `key_path` are omitted, the agent generates a self-signed
-certificate at startup.
+| Key | Meaning |
+| --- | --- |
+| `bind_addr` | Required. The address to listen on. Prefer the robot's own address; `0.0.0.0` listens on every interface. |
+| `cert_path`, `key_path` | The agent's certificate and private key, PEM or DER. |
+| `allowed_clients` | SHA-256 fingerprints of the client certificates that may connect. |
+| `insecure` | `true` turns client authentication off. Default `false`. |
+
+QUIC uses mutual TLS: the agent only accepts listed client certificates, and
+clients only trust an agent they have pinned. If `cert_path`, `key_path` or
+`allowed_clients` is missing, the agent refuses to start, even when UDS is also
+configured. Restart the agent after changing any of these keys.
+
+A fingerprint is 64 hex digits, with or without colons or a `sha256:` prefix. It
+is the value `openssl x509 -in cert.pem -noout -fingerprint -sha256` prints.
+
+### Set Up Certificates
+
+1. On the robot, create the agent's certificate:
+
+   ```bash
+   talos-cli gen-cert --out /etc/talos
+   ```
+
+2. On each workstation, create a client certificate:
+
+   ```bash
+   talos-cli gen-cert --out ~/.config/talos
+   ```
+
+3. Put the client's fingerprint in the agent's `allowed_clients`, and start the
+   agent. It logs its own fingerprint.
+4. Put the agent's fingerprint in the client's `client.toml`, as shown below.
+
+`gen-cert` writes `cert.pem` and `key.pem`, prints the fingerprint, and never
+overwrites existing files. Keep `key.pem` on the machine that made it; only the
+fingerprint has to be copied. Copy it over a channel you trust, such as SSH.
+
+Without `talos-cli`, use OpenSSL:
+
+```bash
+(umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -nodes -days 3650 -subj /CN=talos -keyout key.pem -out cert.pem)
+openssl x509 -in cert.pem -noout -fingerprint -sha256
+```
+
+When the agent refuses a client certificate, both sides report its fingerprint.
+Check that it is the client you expect before adding it to `allowed_clients`.
+
+### QUIC Client Config
+
+`talos-cli` and `talos-tui` read `~/.config/talos/client.toml`
+(`$XDG_CONFIG_HOME/talos/client.toml` if that is set) when `--remote` is used.
+`--client-config <path>` selects another file.
+
+```toml
+[quic]
+cert_path = "cert.pem"
+key_path = "key.pem"
+server_fingerprints = [
+  "sha256:<fingerprint of the agent certificate>",
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `cert_path`, `key_path` | The client's certificate and private key, PEM or DER. |
+| `server_fingerprints` | SHA-256 fingerprints of the agents to trust. |
+| `server_ca_path` | A CA certificate file, PEM or DER, instead of `server_fingerprints`. |
+| `server_name` | With `server_ca_path`: the name to expect in the agent's certificate. Defaults to the IP address given to `--remote`. |
+| `insecure` | `true` accepts any agent certificate. Default `false`. |
+
+Relative paths are resolved against the directory of `client.toml`.
+
+Every agent in `server_fingerprints` is trusted equally, so one listed robot
+could impersonate another. Use a separate file per robot if that matters. A
+fingerprint match ignores the certificate's name and expiry date;
+`server_ca_path` checks both.
+
+### Insecure Mode
+
+`insecure = true` on both sides needs no certificates. Anyone who can reach the
+port can then read topics, set parameters and move joints, and can impersonate
+the agent. Use it only on an isolated network. Each side's setting covers only
+its own check: an insecure client still needs a listed certificate to reach an
+authenticated agent. Both sides print a warning at startup.
+
+`insecure` can't be combined with `allowed_clients`, `server_fingerprints` or
+`server_ca_path`.
 
 ## Dual Transport Config
 
@@ -33,7 +122,10 @@ UDS and QUIC can be enabled together:
 socket_path = "/tmp/talos.sock"
 
 [transport.quic]
-bind_addr = "0.0.0.0:4433"
+bind_addr = "192.168.1.50:4433"
+cert_path = "/etc/talos/cert.pem"
+key_path = "/etc/talos/key.pem"
+allowed_clients = ["sha256:<fingerprint of a client certificate>"]
 ```
 
 At least one transport must be configured for the agent to serve clients.

@@ -4,6 +4,7 @@ mod state;
 mod ui;
 
 use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,10 +15,11 @@ use tokio::sync::mpsc;
 
 use state::AppState;
 
-/// Parse `--socket <path>` and `--remote <addr:port>` from argv.
-fn parse_args(args: &[String]) -> (Option<String>, Option<String>) {
+/// Parse `--socket <path>`, `--remote <addr:port>` and `--client-config <path>` from argv.
+fn parse_args(args: &[String]) -> (Option<String>, Option<String>, Option<PathBuf>) {
     let mut socket = None::<String>;
     let mut remote = None::<String>;
+    let mut client_config = None::<PathBuf>;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -33,20 +35,37 @@ fn parse_args(args: &[String]) -> (Option<String>, Option<String>) {
                     remote = Some(args[i].clone());
                 }
             }
+            "--client-config" => {
+                i += 1;
+                if i < args.len() {
+                    client_config = Some(PathBuf::from(&args[i]));
+                }
+            }
             _ => {}
         }
         i += 1;
     }
-    (socket, remote)
+    (socket, remote, client_config)
 }
 
 fn build_client_config(
     socket_path: Option<String>,
     remote_addr: Option<String>,
+    #[cfg_attr(not(feature = "quic"), allow(unused_variables))] config_path: Option<&Path>,
 ) -> client::ClientConfig {
     #[cfg(feature = "quic")]
     if let Some(addr) = remote_addr {
-        return client::ClientConfig::Quic { addr };
+        let settings = match talos_common::config::ClientConfig::load(config_path) {
+            Ok(config) => config.quic,
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
+        if settings.insecure {
+            eprintln!("warning: insecure = true, the agent's identity is not checked");
+        }
+        return client::ClientConfig::Quic { addr, settings };
     }
     #[cfg(not(feature = "quic"))]
     if remote_addr.is_some() {
@@ -60,20 +79,21 @@ fn build_client_config(
 
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let (socket_path, remote_addr) = parse_args(&args);
+    let (socket_path, remote_addr, config_path) = parse_args(&args);
 
     if socket_path.is_some() && remote_addr.is_some() {
         eprintln!("error: --socket and --remote are mutually exclusive");
         std::process::exit(1);
     }
 
+    // Before the terminal switches screens, so its errors stay readable.
+    let client_config = build_client_config(socket_path, remote_addr, config_path.as_deref());
+
     // Also installs a panic hook that restores the terminal before unwinding.
     let mut terminal = ratatui::init();
 
     let state = Arc::new(Mutex::new(AppState::default()));
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<Request>();
-
-    let client_config = build_client_config(socket_path, remote_addr);
 
     // Spawn IPC client on tokio runtime
     let rt = tokio::runtime::Runtime::new().unwrap();

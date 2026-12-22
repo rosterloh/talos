@@ -2,8 +2,15 @@
 
 ## Security
 
-What is the right authentication model for remote access? Current QUIC support
-is suitable for trusted local networks only.
+QUIC connections are authenticated with mutual TLS and pinned certificates; see
+[QUIC Config](../configuration/agent-config.md#quic-config). Still open:
+
+- Should clients have different permissions? Every allowed client can both
+  observe and change the robot. Read-only requests (`Subscribe`,
+  `GetParameters`) could be split from mutating ones (`SetJointPosition`,
+  `ExecutePose`, `SetParameter`, `SetLoggerLevel`).
+- Should `allowed_clients` be reloadable? Revoking a client needs an agent
+  restart today.
 
 ## Dynamic Message Support
 
