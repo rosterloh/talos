@@ -42,7 +42,7 @@ and avoids mixing all topic data into one stream.
 
 QUIC uses mutual TLS. The agent requires a client certificate and checks its
 fingerprint against `allowed_clients`. The client checks the agent's certificate
-against pinned fingerprints or a CA file. Both sides verify the handshake
+against pinned fingerprints. Both sides verify the handshake
 signature, which proves that the peer holds the certificate's private key.
 Without credentials, the agent does not start and the client does not connect,
 unless `insecure = true` is set.

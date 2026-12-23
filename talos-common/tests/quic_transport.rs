@@ -278,52 +278,6 @@ async fn pinned_agent_certificate_without_its_key_is_refused() {
     assert!(err.to_lowercase().contains("signature"), "{err}");
 }
 
-/// Issue a certificate for 127.0.0.1 from a new CA. Returns (ca, cert, key) paths.
-fn ca_signed(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    let ca_key = rcgen::KeyPair::generate().unwrap();
-    let ca = ca_params.self_signed(&ca_key).unwrap();
-    let issuer = rcgen::Issuer::new(ca_params, ca_key);
-    let key = rcgen::KeyPair::generate().unwrap();
-    let cert = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string()])
-        .unwrap()
-        .signed_by(&key, &issuer)
-        .unwrap();
-    let paths = (
-        dir.join("ca.pem"),
-        dir.join("signed.pem"),
-        dir.join("signed-key.pem"),
-    );
-    std::fs::write(&paths.0, ca.pem()).unwrap();
-    std::fs::write(&paths.1, cert.pem()).unwrap();
-    std::fs::write(&paths.2, key.serialize_pem()).unwrap();
-    paths
-}
-
-#[tokio::test]
-async fn ca_mode_checks_issuer_and_name() {
-    let client = Identity::new();
-    let dir = tempfile::tempdir().unwrap();
-    let (ca, cert, key) = ca_signed(dir.path());
-    let other_dir = tempfile::tempdir().unwrap();
-    let (other_ca, ..) = ca_signed(other_dir.path());
-    let config = agent_config(&cert, &key, &[client.fingerprint]);
-    let settings = |ca: &Path, name: Option<&str>| QuicClientSettings {
-        server_fingerprints: Vec::new(),
-        server_ca_path: Some(ca.into()),
-        server_name: name.map(Into::into),
-        ..client_settings(&client.cert(), &client.key(), &[])
-    };
-
-    let (c, a) = attempt(&config, &settings(&ca, None)).await;
-    c.unwrap();
-    a.unwrap();
-    for refused in [settings(&other_ca, None), settings(&ca, Some("robot"))] {
-        attempt(&config, &refused).await.0.unwrap_err();
-    }
-}
-
 #[tokio::test]
 async fn insecure_on_both_sides_connects_without_credentials() {
     let config = QuicTransportConfig {

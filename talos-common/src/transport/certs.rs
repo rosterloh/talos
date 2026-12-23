@@ -62,7 +62,7 @@ pub fn fingerprint(cert: &CertificateDer<'_>) -> CertFingerprint {
 }
 
 /// Load the certificates in a PEM file, or the single certificate in a DER file.
-pub fn load_certs(path: impl AsRef<Path>) -> Result<Vec<CertificateDer<'static>>, Error> {
+fn load_certs(path: impl AsRef<Path>) -> Result<Vec<CertificateDer<'static>>, Error> {
     let bytes = std::fs::read(path.as_ref());
     let path = path.as_ref().display();
     let bytes =

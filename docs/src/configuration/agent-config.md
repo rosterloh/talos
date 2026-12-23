@@ -91,16 +91,13 @@ server_fingerprints = [
 | --- | --- |
 | `cert_path`, `key_path` | The client's certificate and private key, PEM or DER. |
 | `server_fingerprints` | SHA-256 fingerprints of the agents to trust. |
-| `server_ca_path` | A CA certificate file, PEM or DER, instead of `server_fingerprints`. |
-| `server_name` | With `server_ca_path`: the name to expect in the agent's certificate. Defaults to the IP address given to `--remote`. |
 | `insecure` | `true` accepts any agent certificate. Default `false`. |
 
 Relative paths are resolved against the directory of `client.toml`.
 
 Every agent in `server_fingerprints` is trusted equally, so one listed robot
 could impersonate another. Use a separate file per robot if that matters. A
-fingerprint match ignores the certificate's name and expiry date;
-`server_ca_path` checks both.
+fingerprint match ignores the certificate's name and expiry date.
 
 ### Insecure Mode
 
@@ -110,8 +107,7 @@ the agent. Use it only on an isolated network. Each side's setting covers only
 its own check: an insecure client still needs a listed certificate to reach an
 authenticated agent. Both sides print a warning at startup.
 
-`insecure` can't be combined with `allowed_clients`, `server_fingerprints` or
-`server_ca_path`.
+`insecure` can't be combined with `allowed_clients` or `server_fingerprints`.
 
 ## Dual Transport Config
 

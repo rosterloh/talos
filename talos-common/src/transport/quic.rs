@@ -4,12 +4,11 @@ use std::sync::Arc;
 
 use quinn::crypto::rustls::{QuicClientConfig, QuicServerConfig};
 use quinn::{ClientConfig, Endpoint, ServerConfig, TransportConfig, VarInt};
-use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
-use rustls::{DigitallySignedStruct, DistinguishedName, RootCertStore, SignatureScheme};
+use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
 use crate::config::{CertFingerprint, QuicClientSettings, QuicTransportConfig};
 use crate::error::Error;
@@ -86,34 +85,17 @@ impl QuicTransport {
     ) -> Result<quinn::Connection, Error> {
         settings.validate()?;
 
-        // Only the CA verifier looks at the name.
-        let mut server_name = "localhost".to_string();
-        let verifier: Arc<dyn ServerCertVerifier> = if let Some(ca_path) = &settings.server_ca_path
-        {
-            server_name = settings
-                .server_name
-                .clone()
-                .unwrap_or_else(|| addr.ip().to_string());
-            let bad_ca =
-                |e: String| Error::Config(format!("server_ca_path {}: {e}", ca_path.display()));
-            let mut roots = RootCertStore::empty();
-            for cert in certs::load_certs(ca_path)? {
-                roots.add(cert).map_err(|e| bad_ca(e.to_string()))?;
-            }
-            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
-                .build()
-                .map_err(|e| bad_ca(e.to_string()))?
-        } else if settings.insecure {
-            FingerprintVerifier::new(Trusted::Any)
+        let trusted = if settings.insecure {
+            Trusted::Any
         } else {
-            FingerprintVerifier::new(Trusted::Pinned(settings.server_fingerprints.clone()))
+            Trusted::Pinned(settings.server_fingerprints.clone())
         };
 
         let builder = rustls::ClientConfig::builder_with_provider(crypto_provider())
             .with_safe_default_protocol_versions()
             .expect("ring supports the default TLS versions")
             .dangerous()
-            .with_custom_certificate_verifier(verifier);
+            .with_custom_certificate_verifier(FingerprintVerifier::new(trusted));
         let rustls_client = match (&settings.cert_path, &settings.key_path) {
             (Some(cert_path), Some(key_path)) => {
                 let (cert_chain, key) = certs::load_cert_and_key(cert_path, key_path)?;
@@ -138,7 +120,7 @@ impl QuicTransport {
         endpoint.set_default_client_config(client_config);
 
         endpoint
-            .connect(addr, &server_name)
+            .connect(addr, "localhost")
             .map_err(|e| Error::Config(format!("QUIC connect error: {e}")))?
             .await
             .map_err(|e| Error::Config(format!("QUIC connection error: {e}")))

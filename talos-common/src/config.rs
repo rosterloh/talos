@@ -186,10 +186,6 @@ pub struct QuicClientSettings {
     pub key_path: Option<PathBuf>,
     /// Certificates of the agents to trust.
     pub server_fingerprints: Vec<CertFingerprint>,
-    /// CA that signs the agents' certificates; the alternative to `server_fingerprints`.
-    pub server_ca_path: Option<PathBuf>,
-    /// Name to expect in a CA-signed certificate. Defaults to the address dialled.
-    pub server_name: Option<String>,
     /// Accept any agent certificate.
     pub insecure: bool,
 }
@@ -222,13 +218,9 @@ impl ClientConfig {
         let mut config: Self = toml::from_str(&contents).map_err(|e| in_file(e.to_string()))?;
         let dir = path.parent().unwrap_or(Path::new(""));
         let quic = &mut config.quic;
-        for p in [
-            &mut quic.cert_path,
-            &mut quic.key_path,
-            &mut quic.server_ca_path,
-        ]
-        .into_iter()
-        .flatten()
+        for p in [&mut quic.cert_path, &mut quic.key_path]
+            .into_iter()
+            .flatten()
         {
             *p = dir.join(&*p);
         }
@@ -248,10 +240,9 @@ impl QuicClientSettings {
         }
         let pinned = !self.server_fingerprints.is_empty();
         if self.insecure {
-            if pinned || self.server_ca_path.is_some() {
+            if pinned {
                 return fail(
-                    "insecure = true would ignore server_fingerprints and server_ca_path; \
-                     remove one or the other",
+                    "insecure = true would ignore server_fingerprints; remove one of them",
                 );
             }
             return Ok(());
@@ -261,14 +252,13 @@ impl QuicClientSettings {
                 "cert_path and key_path are required; create them with `talos-cli gen-cert`",
             );
         }
-        match (pinned, self.server_ca_path.is_some()) {
-            (true, true) => fail("set server_fingerprints or server_ca_path, not both"),
-            (false, false) => fail(
-                "set server_fingerprints (the agent logs its own at startup) or server_ca_path, \
+        if !pinned {
+            return fail(
+                "set server_fingerprints (the agent logs its own at startup), \
                  or set insecure = true to trust any agent",
-            ),
-            _ => Ok(()),
+            );
         }
+        Ok(())
     }
 }
 
@@ -565,18 +555,20 @@ mod tests {
         };
         let keys = "cert_path = \"cert.pem\"\nkey_path = \"/abs/key.pem\"\n";
         let pin = format!("server_fingerprints = [\"{HEX}\"]\n");
-        let ca = "server_ca_path = \"ca.pem\"\n";
 
         let quic = load(&format!("{keys}{pin}")).unwrap().quic;
         assert_eq!(quic.cert_path.unwrap(), dir.path().join("cert.pem"));
         assert_eq!(quic.key_path.unwrap(), Path::new("/abs/key.pem"));
-        load(&format!("{keys}{ca}")).unwrap();
         load("insecure = true\n").unwrap();
         for (body, expected) in [
             (String::new(), "cert_path"),
             (pin.clone(), "cert_path"),
             (keys.to_string(), "server_fingerprints"),
-            (format!("{keys}{pin}{ca}"), "not both"),
+            // An unknown key must not stand in for a pin.
+            (
+                format!("{keys}server_ca_path = \"ca.pem\"\n"),
+                "server_fingerprints",
+            ),
             (format!("{pin}insecure = true\n"), "insecure"),
             (
                 format!("{keys}server_fingerprints = [\"nope\"]\n"),
