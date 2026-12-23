@@ -95,9 +95,8 @@ fn publish_until_stopped(stop: Arc<AtomicBool>) {
     }
 }
 
-/// `executor.spin()` only returns on context shutdown, which the bridge owns
-/// internally, so the bridge runtime is parked on a detached thread and torn
-/// down by process exit rather than joined.
+/// The bridge spins until its future is dropped, so its runtime is parked on a
+/// detached thread and torn down by process exit rather than joined.
 fn spawn_bridge(out_tx: std::sync::mpsc::Sender<Response>) {
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()

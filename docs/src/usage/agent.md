@@ -24,6 +24,14 @@ On startup, the agent:
 If neither UDS nor QUIC is configured, the agent logs an error and exits without
 serving clients.
 
+## Shutdown
+
+Ctrl-C (SIGINT) stops serving clients, stops the ROS 2 node and exits with
+status 0. SIGTERM ends the process at once. Neither publishes a joint hold, even
+if a client holds a control session; see
+[Joint Control](../features/joint-control.md#limits). The UDS socket file stays
+behind and is replaced on the next start.
+
 ## ROS 2 Environment
 
 The agent requires the ROS 2 Lyrical environment, managed by Pixi. It provides
