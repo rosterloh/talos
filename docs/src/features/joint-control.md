@@ -64,10 +64,8 @@ TUI keeps its lease, once taken, until it disconnects.
 This is a software deadman only. A hold proves the agent published a command,
 not that the robot stopped. If the agent itself dies, no hold is published, so
 crash safety still needs a command timeout in the downstream controller and a
-hardware e-stop. On a shared network the lease only means something once QUIC
-clients are authenticated
-([talos#35](https://github.com/rosterloh/talos/issues/35)); until then any host
-that reaches the QUIC port can take an idle lease.
+hardware e-stop. Any client in `allowed_clients` can take an idle lease. With
+`insecure = true`, any host that reaches the QUIC port can.
 
 ## Pose Presets
 

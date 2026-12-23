@@ -39,9 +39,11 @@ feature. UDS remains the default path for local clients.
 Per-topic streams give QUIC independent flow control for different topics and
 avoid repeating topic metadata on every data frame.
 
-The initial QUIC security model is intentionally local-network only: the agent
-can generate a self-signed certificate and clients skip certificate
-verification. Authentication and verified TLS remain future work.
+The initial QUIC security model was intentionally local-network only: the agent
+could generate a self-signed certificate and clients skipped certificate
+verification. Mutual TLS with pinned certificates replaced it
+([talos#35](https://github.com/rosterloh/talos/issues/35)); the old behaviour is
+now the explicit `insecure = true`.
 
 The agent configuration changed to separate `[transport.uds]` and
 `[transport.quic]` sections.

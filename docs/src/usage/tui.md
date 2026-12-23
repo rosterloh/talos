@@ -12,6 +12,10 @@ By default it connects over UDS at `/tmp/talos.sock`. With the `quic` feature:
 talos-tui --remote 192.168.1.50:4433
 ```
 
+`--remote` reads the client certificate and trusted agents from
+`~/.config/talos/client.toml`, or the file given with `--client-config`; see
+[QUIC Client Config](../configuration/agent-config.md#quic-client-config).
+
 ## Views
 
 The TUI has five tabs:

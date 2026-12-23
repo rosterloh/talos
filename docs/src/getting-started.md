@@ -67,7 +67,9 @@ talos-cli echo /joint_states --count 5
 talos-tui
 ```
 
-For remote QUIC access, build with `--features quic` and pass `--remote`:
+For remote QUIC access, build with `--features quic`,
+[set up certificates](configuration/agent-config.md#set-up-certificates) on both
+machines, and pass `--remote`:
 
 ```bash
 talos-cli --remote 192.168.1.50:4433 list-topics

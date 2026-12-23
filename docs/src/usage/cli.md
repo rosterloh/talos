@@ -172,5 +172,10 @@ With the `quic` feature enabled, `--remote` selects QUIC:
 talos-cli --remote 192.168.1.50:4433 list-topics
 ```
 
+This needs a client certificate and a pinned agent; see
+[Set Up Certificates](../configuration/agent-config.md#set-up-certificates).
+`talos-cli gen-cert --out <dir>` creates the certificate, and `--client-config`
+selects a config file other than `~/.config/talos/client.toml`.
+
 `--socket` and `--remote` are mutually exclusive. If the binary was compiled
 without QUIC support, `--remote` returns an error.

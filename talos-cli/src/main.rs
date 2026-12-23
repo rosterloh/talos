@@ -25,7 +25,12 @@ struct Cli {
     #[arg(long, global = true)]
     remote: Option<String>,
 
-    /// Print machine-readable JSON (ignored by set-param, graph and record)
+    /// Client certificate and trusted agents for --remote
+    /// (default: ~/.config/talos/client.toml)
+    #[arg(long, global = true)]
+    client_config: Option<PathBuf>,
+
+    /// Print machine-readable JSON (ignored by set-param, graph, record and gen-cert)
     #[arg(long, global = true)]
     json: bool,
 
@@ -102,6 +107,13 @@ enum Command {
         #[arg(long)]
         logger: Option<String>,
     },
+    /// Create a certificate and private key for QUIC, for an agent or a client
+    #[cfg(feature = "quic")]
+    GenCert {
+        /// Directory for cert.pem and key.pem; existing files are never overwritten
+        #[arg(short, long)]
+        out: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -123,8 +135,21 @@ async fn main() {
 
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "quic")]
+    if let Command::GenCert { out } = &cli.command {
+        let fingerprint = talos_common::transport::certs::write_self_signed(out)?;
+        println!("certificate: {}", out.join("cert.pem").display());
+        println!("private key: {}", out.join("key.pem").display());
+        println!("fingerprint: {fingerprint}");
+        return Ok(());
+    }
+
+    #[cfg(feature = "quic")]
     if let Some(ref addr) = cli.remote {
-        let client = talos_common::session::QuicProtocolClient::connect(addr).await?;
+        let quic = talos_common::config::ClientConfig::load(cli.client_config.as_deref())?.quic;
+        if quic.insecure {
+            eprintln!("warning: insecure = true, the agent's identity is not checked");
+        }
+        let client = talos_common::session::QuicProtocolClient::connect(addr, &quic).await?;
         return run_with_client(client, cli.command, cli.json).await;
     }
 
@@ -167,6 +192,8 @@ async fn run_with_client<C: ProtocolClient>(
             level,
             logger,
         } => commands::log_level::run(&mut client, node, level, logger.unwrap_or_default()).await?,
+        #[cfg(feature = "quic")]
+        Command::GenCert { .. } => unreachable!("handled before connecting"),
     }
 
     Ok(())

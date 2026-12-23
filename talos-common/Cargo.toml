@@ -7,7 +7,7 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-quic = ["dep:quinn", "dep:rustls", "dep:rcgen"]
+quic = ["dep:quinn", "dep:rustls", "dep:rcgen", "dep:ring"]
 
 [dependencies]
 tokio = { workspace = true }
@@ -25,6 +25,8 @@ futures-util = { version = "0.3.34", features = ["sink"] }
 quinn = { version = "0.11.12", optional = true, features = ["rustls"] }
 rustls = { version = "0.23.46", optional = true, features = ["ring"] }
 rcgen = { version = "0.14.10", optional = true }
+# SHA-256 certificate fingerprints; the same ring that rustls uses.
+ring = { version = "0.17.14", optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -12,12 +12,13 @@ use quinn::{RecvStream, SendStream};
 use tokio::sync::mpsc;
 use tokio_util::codec::{FramedRead, FramedWrite};
 
+use crate::config::QuicClientSettings;
 use crate::error::Error;
 use crate::protocol::codec::BincodeCodec;
 use crate::protocol::hello::client_handshake;
 use crate::protocol::messages::{Request, Response};
 use crate::protocol::types::{StreamHeader, TopicFrame, TopicSub};
-use crate::transport::quic::QuicTransport;
+use crate::transport::quic::{QuicTransport, refused_by_agent};
 
 use super::ProtocolClient;
 
@@ -35,19 +36,22 @@ pub struct QuicProtocolClient {
 
 impl QuicProtocolClient {
     /// Connect to the Talos agent at `addr` (e.g. `"192.168.1.50:4433"`).
-    pub async fn connect(addr: &str) -> Result<Self, Error> {
+    pub async fn connect(addr: &str, settings: &QuicClientSettings) -> Result<Self, Error> {
         let addr: std::net::SocketAddr = addr
             .parse()
             .map_err(|e| Error::Config(format!("invalid QUIC address '{addr}': {e}")))?;
 
-        let connection = QuicTransport::connect(addr).await?;
+        let connection = QuicTransport::connect(addr, settings).await?;
 
         // Open the bidirectional control stream (stream 0)
-        let (mut send, mut recv) = connection
-            .open_bi()
+        let (mut send, mut recv) = connection.open_bi().await.map_err(|e| {
+            refused_by_agent(&connection).unwrap_or_else(|| {
+                Error::Config(format!("failed to open QUIC control stream: {e}"))
+            })
+        })?;
+        client_handshake(&mut recv, &mut send)
             .await
-            .map_err(|e| Error::Config(format!("failed to open QUIC control stream: {e}")))?;
-        client_handshake(&mut recv, &mut send).await?;
+            .map_err(|e| refused_by_agent(&connection).unwrap_or(e))?;
 
         let control_tx = FramedWrite::new(send, BincodeCodec::new());
         let control_rx = FramedRead::new(recv, BincodeCodec::new());
