@@ -84,11 +84,18 @@ pub async fn run(
     *graph_handle.lock().await = Some(Arc::clone(&node));
 
     info!("rclrs node spinning");
-    // `spin` blocks for the process lifetime and runs every ROS 2 callback on
-    // the calling thread. Inside a plain tokio task that starves the
-    // bridge→router forwarder: the callback's `tx.send` wakes it onto this
-    // worker's non-stealable LIFO slot, which is never polled again.
-    tokio::task::block_in_place(|| executor.spin(rclrs::SpinOptions::default()));
+    // `spin` blocks and runs every ROS 2 callback on its thread, so it gets one
+    // of its own: on a tokio worker it would starve the bridge→router forwarder.
+    // Dropping `_stop` ends the spin. That happens when this future is dropped,
+    // which runtime shutdown does before it waits for blocking threads.
+    let (_stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let until_stopped = executor.commands().run(async move {
+        let _ = stopped.await;
+    });
+    tokio::task::spawn_blocking(move || {
+        executor.spin(rclrs::SpinOptions::new().until_promise_resolved(until_stopped))
+    })
+    .await?;
 
     drop(subscriptions);
     *graph_handle.lock().await = None;
