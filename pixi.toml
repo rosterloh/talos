@@ -5,10 +5,10 @@ name = "talos"
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 version = "1.0.1"
 
-# The agent links rclrs (from crates.io) against the ROS 2 Lyrical runtime and
-# the pre-generated Rust message bindings shipped by the robostack-lyrical
-# conda packages. No ROS 2 source build is required — `ros-env` compiles the
-# bindings it finds on AMENT_PREFIX_PATH.
+# The agent links rclrs against the ROS 2 Lyrical runtime and the pre-generated
+# Rust message bindings shipped by the robostack-lyrical conda packages. No ROS 2
+# source build is required — `ros-env` compiles the bindings it finds on
+# AMENT_PREFIX_PATH.
 [tasks]
 build = "cargo build"
 build-quic = "cargo build --features quic"
