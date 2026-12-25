@@ -19,7 +19,9 @@ clap = { workspace = true }
 tokio-util = { workspace = true }
 bytes = { workspace = true }
 futures-util = { version = "0.3.34", features = ["sink"] }
-rclrs = "0.8.0"
+# Pinned for ros2-rust/ros2_rust#714 (sequence fields in dynamic messages on Lyrical).
+# Switch back to crates.io at the first release that includes it.
+rclrs = { git = "https://github.com/ros2-rust/ros2_rust", rev = "8f9e8be79ff8a9ce8ee9de059fc0e5989a986189" }
 rosidl_runtime_rs = "0.7.0"
 ros-env = "0.3.0"
 
@@ -28,4 +30,4 @@ quinn = { version = "0.11.12", optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"
-rclrs = "0.8.0"
+rclrs = { git = "https://github.com/ros2-rust/ros2_rust", rev = "8f9e8be79ff8a9ce8ee9de059fc0e5989a986189" }

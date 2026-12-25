@@ -40,15 +40,6 @@ cargo test -p talos-agent --test integration --features quic  # + QUIC tests
 > `SequenceLayout::LayoutTail`) applies without regenerating messages. Import
 > them as `use ros_env::sensor_msgs;`. Keep exactly one `rosidl_runtime_rs` in
 > `Cargo.lock` — a stale `ros-env` 0.2.0 drags 0.6 back in and breaks the build.
->
-> **Known issue:** `rclrs`'s `DynamicMessage` sizes every sequence field as a
-> 24-byte `TypeErasedSequence`
-> (`rclrs/src/dynamic_message/message_structure.rs`, `MessageFieldInfo::size`),
-> but on Lyrical primitive and string sequences are 32 bytes. The dynamic
-> fallback therefore panics on e.g. `sensor_msgs/PointCloud2`, and
-> `dynamic::tests::point_cloud_round_trips_through_dynvalue` is `#[ignore]`d until
-> [ros2-rust/ros2_rust#714](https://github.com/ros2-rust/ros2_rust/pull/714)
-> ships in an `rclrs` release.
 
 ## Default Change Workflow
 
