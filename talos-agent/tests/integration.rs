@@ -1211,7 +1211,33 @@ fn control_config(socket_path: &str, cmd_topic: &str) -> Arc<AgentConfig> {
         heartbeat_window_ms: HOLD_WINDOW.as_millis() as u64,
         state_topic: "/joint_states".into(),
     });
+    config.poses.insert(
+        "one_joint_too_far".into(),
+        HashMap::from([("joint_a".into(), 0.5), ("joint_b".into(), 99.0)]),
+    );
     Arc::new(config)
+}
+
+/// `joint_a` moves in [-1.5, 1.5], `joint_b` in [0, 1].
+const CONTROL_URDF: &str = r#"<robot name="r">
+  <link name="base"/><link name="a"/><link name="b"/>
+  <joint name="joint_a" type="revolute">
+    <parent link="base"/><child link="a"/>
+    <limit lower="-1.5" upper="1.5" effort="1" velocity="1"/>
+  </joint>
+  <joint name="joint_b" type="revolute">
+    <parent link="a"/><child link="b"/>
+    <limit lower="0" upper="1" effort="1" velocity="1"/>
+  </joint>
+</robot>"#;
+
+async fn route_urdf(router: &RouterHandle, xml: &str) {
+    router.lock().await.route(&Response::TopicData {
+        topic: "/robot_description".into(),
+        type_name: "std_msgs/msg/String".into(),
+        stamp: Timestamp { sec: 0, nanosec: 0 },
+        data: DynValue::String(xml.into()),
+    });
 }
 
 /// A converted `sensor_msgs/JointState`, as the bridge routes it.
@@ -1285,14 +1311,27 @@ fn spawn_command_listener(
     (Arc::new(Mutex::new(Some(publisher))), msg_rx)
 }
 
-/// Start an agent with control on `cmd_topic` and a live joint-state feed.
+/// Start an agent with control on `cmd_topic`, a URDF and a live joint-state feed.
 async fn spawn_control_agent(
     path: &str,
     cmd_topic: &str,
     joint_publisher: JointPublisher,
 ) -> tokio::task::JoinHandle<()> {
-    let config = control_config(path, cmd_topic);
     let router = make_router();
+    let feed = spawn_control_agent_on(&router, path, cmd_topic, joint_publisher).await;
+    route_urdf(&router, CONTROL_URDF).await;
+    feed
+}
+
+/// [`spawn_control_agent`] on a given router, without a URDF.
+async fn spawn_control_agent_on(
+    router: &RouterHandle,
+    path: &str,
+    cmd_topic: &str,
+    joint_publisher: JointPublisher,
+) -> tokio::task::JoinHandle<()> {
+    let config = control_config(path, cmd_topic);
+    let router = Arc::clone(router);
     let control = talos_agent::server::start_control(&config, &router, &joint_publisher).await;
     let feed = spawn_joint_state_feed(Arc::clone(&router));
     tokio::spawn(async move {
@@ -1403,6 +1442,7 @@ async fn uds_joint_commands_need_a_control_session() {
     )
     .await;
 
+    route_urdf(&router, CONTROL_URDF).await;
     let feed = spawn_joint_state_feed(router);
     tokio::time::sleep(Duration::from_millis(50)).await;
     expect_session(&mut client, Request::StartControlSession).await;
@@ -1527,6 +1567,155 @@ async fn uds_agent_holds_joints_when_the_controlling_client_disconnects() {
         .unwrap();
     // Disconnect holds at once rather than waiting out the window.
     assert!(dropped.elapsed() < HOLD_WINDOW);
+    assert_eq!(hold.position, [0.1, 0.2]);
+    feed.abort();
+}
+
+/// Send `refused` requests, then one good command, and require that the good
+/// command is the only new message on the control topic.
+async fn expect_nothing_published(
+    client: &mut UdsProtocolClient,
+    listener: &mut tokio::sync::mpsc::UnboundedReceiver<ros_env::sensor_msgs::msg::JointState>,
+    refused: impl IntoIterator<Item = (Request, &'static str)>,
+) {
+    const SENTINEL: f64 = 0.25;
+    for (request, needle) in refused {
+        expect_error(client, request, needle).await;
+        expect_session(client, Request::ControlHeartbeat).await;
+    }
+    let sentinel = Request::SetJointPosition {
+        joint: "joint_a".into(),
+        position: SENTINEL,
+    };
+    let reply = client.request(sentinel).await.unwrap();
+    assert!(matches!(reply, Response::Ok(_)), "{reply:?}");
+    // One publisher, so messages arrive in order.
+    loop {
+        let msg = tokio::time::timeout(HOLD_WINDOW, listener.recv())
+            .await
+            .expect("good command never arrived")
+            .unwrap();
+        if msg.position == [SENTINEL] {
+            return;
+        }
+        // Left over from command_until_delivered.
+        assert_eq!(
+            (msg.name, msg.position),
+            (vec!["joint_a".into()], vec![1.0])
+        );
+    }
+}
+
+fn set_joint(joint: &str, position: f64) -> Request {
+    Request::SetJointPosition {
+        joint: joint.into(),
+        position,
+    }
+}
+
+/// Acceptance for talos#93: a raw client holding the lease can't get a bad
+/// position or a bad pose onto the control topic.
+#[tokio::test]
+async fn uds_commands_outside_the_joint_limits_publish_nothing() {
+    const CMD: &str = "/talos_joint_limits_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_joint_limits_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("lim.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut client, Request::StartControlSession).await;
+    command_until_delivered(&mut client, &mut listener).await;
+
+    let pose = Request::ExecutePose {
+        name: "one_joint_too_far".into(),
+    };
+    expect_nothing_published(
+        &mut client,
+        &mut listener,
+        [
+            (
+                set_joint("joint_a", 1.6),
+                "joint 'joint_a': position 1.6 is outside [-1.5, 1.5]",
+            ),
+            (set_joint("joint_a", f64::NAN), "not finite"),
+            (set_joint("joint_a", f64::INFINITY), "not finite"),
+            (set_joint("nope", 0.0), "joint 'nope'"),
+            (pose, "joint 'joint_b': position 99 is outside [0, 1]"),
+        ],
+    )
+    .await;
+
+    // A pose within the limits still goes out whole.
+    let home = Request::ExecutePose {
+        name: "home".into(),
+    };
+    let reply = client.request(home).await.unwrap();
+    assert!(matches!(reply, Response::Ok(_)), "{reply:?}");
+    let msg = tokio::time::timeout(HOLD_WINDOW, listener.recv())
+        .await
+        .expect("pose never arrived")
+        .unwrap();
+    assert_eq!(msg.name.len(), 2);
+    feed.abort();
+}
+
+/// The limits follow the latest URDF: none yet, or a broken one, refuses.
+#[tokio::test]
+async fn uds_commands_follow_the_latest_urdf() {
+    const CMD: &str = "/talos_urdf_change_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_urdf_change_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("urdf.sock").to_string_lossy().into_owned();
+    let router = make_router();
+    let feed = spawn_control_agent_on(&router, &path, CMD, jp).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut client, Request::StartControlSession).await;
+    expect_error(&mut client, set_joint("joint_a", 0.0), "no URDF received").await;
+
+    route_urdf(&router, CONTROL_URDF).await;
+    command_until_delivered(&mut client, &mut listener).await;
+
+    // The old limits must not outlive a URDF that replaced them.
+    route_urdf(&router, "<robot").await;
+    expect_error(&mut client, set_joint("joint_a", 0.0), "unusable").await;
+
+    route_urdf(&router, &CONTROL_URDF.replace("1.5", "0.5")).await;
+    expect_nothing_published(
+        &mut client,
+        &mut listener,
+        [(set_joint("joint_a", 1.0), "[-0.5, 0.5]")],
+    )
+    .await;
+    feed.abort();
+}
+
+/// The hold repeats measured positions, so the limits must not block it.
+#[tokio::test]
+async fn uds_hold_is_published_for_a_joint_outside_its_limits() {
+    const CMD: &str = "/talos_hold_outside_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_hold_outside_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("out.sock").to_string_lossy().into_owned();
+    let router = make_router();
+    let feed = spawn_control_agent_on(&router, &path, CMD, jp).await;
+    route_urdf(&router, CONTROL_URDF).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+    command_until_delivered(&mut owner, &mut listener).await;
+
+    // The feed's joint_b sits at 0.2, now below its lower limit.
+    let shifted = CONTROL_URDF.replace(r#"lower="0""#, r#"lower="0.21""#);
+    route_urdf(&router, &shifted).await;
+    expect_error(&mut owner, set_joint("joint_b", 0.2), "[0.21, 1]").await;
+
+    drop(owner);
+    let hold = tokio::time::timeout(HOLD_WINDOW, listener.recv())
+        .await
+        .expect("hold blocked by the joint limits")
+        .unwrap();
     assert_eq!(hold.position, [0.1, 0.2]);
     feed.abort();
 }

@@ -11,6 +11,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use talos_common::protocol::messages::Response;
 use talos_common::protocol::types::{DynValue, Timestamp, TopicStats, TopicStatus};
 use tokio::sync::mpsc;
+use tracing::{info, warn};
+
+use crate::limits::{CommandLimits, URDF_TOPIC};
 
 pub type ClientId = u64;
 
@@ -31,6 +34,8 @@ pub struct TopicRouter {
     window_start: Instant,
     /// Latest value and arrival time of the topics named by [`Self::keep_latest`].
     latest: HashMap<String, Option<(DynValue, Instant)>>,
+    /// Joint limits from the latest URDF, once [`Self::track_limits`] is called.
+    limits: Option<CommandLimits>,
 }
 
 /// Weight of the newest window in the smoothed stats.
@@ -91,6 +96,7 @@ impl TopicRouter {
             stats: HashMap::new(),
             window_start: Instant::now(),
             latest: HashMap::new(),
+            limits: None,
         }
     }
 
@@ -162,6 +168,20 @@ impl TopicRouter {
             if let Some(slot) = self.latest.get_mut(topic) {
                 *slot = Some((data.clone(), now));
             }
+            if topic == URDF_TOPIC
+                && let Some(limits) = &mut self.limits
+            {
+                *limits = CommandLimits::from_message(data);
+                match limits {
+                    CommandLimits::Joints(joints) => {
+                        info!(joints = joints.len(), "joint limits read from {URDF_TOPIC}")
+                    }
+                    CommandLimits::BadUrdf(e) => {
+                        warn!("unusable URDF on {URDF_TOPIC}, refusing joint commands: {e}")
+                    }
+                    CommandLimits::NoUrdf => {}
+                }
+            }
 
             for entry in self.clients.values_mut() {
                 if entry.subscriptions.contains(topic.as_str())
@@ -187,6 +207,22 @@ impl TopicRouter {
             .get(topic)?
             .as_ref()
             .map(|(value, at)| (value, *at))
+    }
+
+    /// Keep [`Self::check_command`] up to date with every URDF that arrives.
+    pub fn track_limits(&mut self) {
+        self.limits.get_or_insert_default();
+    }
+
+    /// Whether every position is within the limits of the latest URDF.
+    pub fn check_command<'a>(
+        &self,
+        positions: impl IntoIterator<Item = (&'a str, f64)>,
+    ) -> Result<(), String> {
+        match &self.limits {
+            Some(limits) => limits.check(positions),
+            None => CommandLimits::NoUrdf.check(positions),
+        }
     }
 
     /// Check `topic`'s rate against `hz` (± `tolerance_pct`, default 10%).
