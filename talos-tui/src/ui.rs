@@ -8,7 +8,7 @@ pub(crate) mod style;
 mod tests;
 mod topics_tab;
 
-use crate::state::{AppState, FilterTarget, JointFocus, Pane, Tab, TextInput};
+use crate::state::{AppState, FilterTarget, JointFocus, Pane, StopNotice, Tab, TextInput};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -17,7 +17,7 @@ use ratatui::widgets::{List, Paragraph, Table, Tabs, Wrap};
 
 pub fn draw(f: &mut Frame, state: &AppState) {
     let [header, content, footer] = Layout::vertical([
-        Constraint::Length(2),
+        Constraint::Length(2 + u16::from(state.stop_notice.is_some())),
         Constraint::Min(0),
         Constraint::Length(1),
     ])
@@ -50,17 +50,50 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             .transport_type
             .map(|t| format!(" · {t:?}"))
             .unwrap_or_default();
+        // First on the line, so a narrow terminal cuts off the rest instead.
+        let (stop, stop_style) = match state.stop_latched {
+            Some(true) => ("LATCHED", style::ERROR.add_modifier(Modifier::REVERSED)),
+            Some(false) => ("not latched", style::SECONDARY),
+            None => ("unknown", style::WARNING),
+        };
+        let label = if header.width < 60 {
+            "Stop"
+        } else {
+            "Software stop"
+        };
         f.render_widget(
-            Paragraph::new(format!(
-                " Talos · {connection}{transport} · {}",
-                state.active_tab.label()
-            ))
-            .style(if state.connected {
-                style::SECONDARY
-            } else {
-                style::WARNING
-            }),
+            Paragraph::new(Line::from(vec![
+                Span::styled(format!(" {label}: {stop} "), stop_style),
+                Span::styled(
+                    format!(
+                        "· Talos · {connection}{transport} · {}",
+                        state.active_tab.label()
+                    ),
+                    if state.connected {
+                        style::SECONDARY
+                    } else {
+                        style::WARNING
+                    },
+                ),
+            ])),
             Rect::new(header.x, header.y + 1, header.width, 1),
+        );
+    }
+    if header.height > 2
+        && let Some(notice) = &state.stop_notice
+    {
+        let style = match notice {
+            StopNotice::Sending(_) => style::WARNING,
+            StopNotice::NotConfirmed(..)
+            | StopNotice::Latched {
+                hold_published: false,
+                ..
+            } => style::ERROR,
+            StopNotice::Latched { .. } | StopNotice::Cleared => style::SUCCESS,
+        };
+        f.render_widget(
+            Paragraph::new(format!(" {notice}")).style(style),
+            Rect::new(header.x, header.y + 2, header.width, 1),
         );
     }
     match state.active_tab {
@@ -72,7 +105,17 @@ pub fn draw(f: &mut Frame, state: &AppState) {
     }
     draw_status_bar(f, state, footer);
     if state.show_help {
-        help::draw(f, state, f.area());
+        // Below the header, which carries the stop state.
+        let area = f.area();
+        help::draw(
+            f,
+            state,
+            Rect {
+                y: area.y + header.height,
+                height: area.height - header.height,
+                ..area
+            },
+        );
     }
     if state.no_color {
         for cell in &mut f.buffer_mut().content {
@@ -192,6 +235,13 @@ pub(super) fn input_spans(input: &TextInput, style: Style) -> Vec<Span<'_>> {
 }
 
 fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
+    if state.stop_clear_confirming {
+        f.render_widget(
+            Paragraph::new("Clear software stop? y yes · other key no").style(style::WARNING),
+            area,
+        );
+        return;
+    }
     if let Some(prompt) = &state.filter_prompt {
         let label = match prompt.target {
             FilterTarget::List => "/",
@@ -227,9 +277,9 @@ fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
         if state.editing_param || state.editing_joint || state.pose_confirming {
             hints.to_string()
         } else if state.active_tab == Tab::Log {
-            "? help · Space live · q quit".to_string()
+            "^S stop · ? help · Space live · q quit".to_string()
         } else {
-            "? help · Tab pane · Esc back · q quit".to_string()
+            "^S stop · ? help · Tab pane · q quit".to_string()
         }
     } else {
         let navigation = if state.active_tab == Tab::Log {
@@ -239,7 +289,7 @@ fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
         } else {
             "Tab pane · "
         };
-        format!("? help · q quit · {navigation}{hints}")
+        format!("^S stop · ? help · q quit · {navigation}{hints}")
     };
     f.render_widget(Paragraph::new(text).style(style::SECONDARY), area);
 }

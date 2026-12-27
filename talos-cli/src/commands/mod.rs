@@ -5,4 +5,5 @@ pub mod log_level;
 pub mod nodes;
 pub mod parameters;
 pub mod record;
+pub mod stop;
 pub mod topics;

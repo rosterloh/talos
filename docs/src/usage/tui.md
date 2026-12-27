@@ -29,6 +29,7 @@ The TUI has five tabs:
 Use number keys `1` through `5` to switch tabs. `Tab` or `Shift-Tab` switches
 focus between panes; `Esc` returns to the list. `r` refreshes the topic and node
 lists immediately. `q` or `Ctrl-C` quits outside an editor or modal.
+`Ctrl-S` sends a [software stop](#software-stop) from anywhere.
 
 The navigator is bounded to 28–42 columns. Below 90 columns, only the focused
 pane is shown: `Enter` opens a topic or node, `Tab` switches panes, and `Esc`
@@ -47,6 +48,32 @@ Selected rows have a contrasting background and a marker: `>` for keyboard
 focus, `·` for an inactive pane's retained selection. Focused pane headings also
 carry `>`, so focus does not rely on color. Set a nonempty `NO_COLOR` to remove
 colors while retaining markers, bold and reverse selection.
+
+## Software Stop
+
+`Ctrl-S` sends a [software stop](../features/joint-control.md#software-stop) at
+once, without asking, from every tab and also inside help, prompts and editors.
+`Ctrl-R` followed by `y` clears it; any other key cancels.
+
+This is **not an e-stop**: it does nothing if the agent, the network or the
+computer is down, and only affects joint commands sent through Talos.
+
+The second header line starts with the state on every tab: `LATCHED`,
+`not latched`, or `unknown` when the agent does not answer. The TUI asks once a
+second, so a stop from another client can take a moment to show. A line below
+the header says whether the agent confirmed your key press and published the
+hold; `Esc` hides it. If it says `NOT confirmed`, press `Ctrl-S` again.
+
+A stop also cancels a joint or pose command that this TUI has not sent yet, so it
+can't go out after the stop is cleared.
+
+The TUI uses a second connection to the agent for this, with the same transport
+and certificate, so a slow request can't delay a stop. It therefore shows up as
+two clients in the agent's log.
+
+Many terminals use `Ctrl-S` to pause output. The TUI turns that off while it
+runs, but a terminal emulator or multiplexer that binds `Ctrl-S` itself never
+passes it on. Check that the key reaches the TUI before you rely on it.
 
 ## Filtering
 

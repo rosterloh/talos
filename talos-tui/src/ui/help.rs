@@ -11,6 +11,7 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
     f.render_widget(Clear, area);
     let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let mut lines = vec![
+        Line::from("Ctrl-S  Software stop, from anywhere"),
         Line::from("1–5  Switch tab"),
         Line::from("Tab / Shift-Tab  Switch pane; Esc returns to list"),
         Line::from("Up / Down  Select or scroll the focused pane"),
@@ -67,6 +68,8 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
     lines.extend(actions.iter().map(|s| Line::from(*s)));
     lines.extend([
         Line::from(""),
+        Line::from("Ctrl-R then y  Clear the software stop; no motion, no control session"),
+        Line::from("The software stop is not an e-stop: it only affects talos joint commands"),
         Line::from("Text input: Left / Right cursor, Backspace delete, Ctrl-U clear"),
         Line::from("Filter: Enter applies; Esc restores the previous filter"),
         Line::from("Narrow terminals show one pane; Tab switches and Esc returns"),

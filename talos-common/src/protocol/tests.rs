@@ -43,6 +43,18 @@ fn control_session_messages() {
 }
 
 #[test]
+fn stop_messages() {
+    round_trip_request(&Request::Stop);
+    round_trip_request(&Request::ClearStop);
+    round_trip_request(&Request::GetStopState);
+    round_trip_response(&Response::StopLatched {
+        hold_published: false,
+        detail: "hold NOT published: joint state stale".into(),
+    });
+    round_trip_response(&Response::StopState { latched: true });
+}
+
+#[test]
 fn request_set_joint_position() {
     round_trip_request(&Request::SetJointPosition {
         joint: "shoulder_pan".into(),

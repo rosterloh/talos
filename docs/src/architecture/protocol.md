@@ -50,6 +50,9 @@ Clients send `Request` values:
 - `GetTopicEndpoints { topic }`
 - `GetLoggerLevel { node, logger }`
 - `SetLoggerLevel { node, logger, level }`
+- `Stop` (any client, no control session needed)
+- `ClearStop`
+- `GetStopState`
 
 ## Responses
 
@@ -71,6 +74,11 @@ The agent replies with `Response` values:
   node, type and QoS (reliability, durability, history, deadline).
 - `LoggerLevel { node, logger, level }`
 - `LoggerLevelSet { node, logger, successful, reason }`
+- `StopLatched { hold_published, detail }`, the reply to `Stop`
+- `StopState { latched }`, the reply to `ClearStop` and `GetStopState`
+
+The agent does not push the stop state; clients poll `GetStopState`. See
+[Software Stop](../features/joint-control.md#software-stop).
 
 UDS carries control responses and topic data on the same framed connection.
 Because that connection carries data for multiple topics, UDS topic frames keep

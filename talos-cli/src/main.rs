@@ -30,7 +30,7 @@ struct Cli {
     #[arg(long, global = true)]
     client_config: Option<PathBuf>,
 
-    /// Print machine-readable JSON (ignored by set-param, graph, record and gen-cert)
+    /// Print machine-readable JSON (ignored by set-param, graph, record, stop, clear-stop and gen-cert)
     #[arg(long, global = true)]
     json: bool,
 
@@ -107,6 +107,14 @@ enum Command {
         #[arg(long)]
         logger: Option<String>,
     },
+    /// Latch the agent's software stop: hold the joints and refuse joint commands
+    ///
+    /// Not an e-stop. It only affects joint commands sent through talos, and does
+    /// nothing if the agent, the network or the computer is down. Exits non-zero
+    /// if the agent did not confirm the latch or could not publish the hold.
+    Stop,
+    /// Clear the software stop; causes no motion and restores no control session
+    ClearStop,
     /// Create a certificate and private key for QUIC, for an agent or a client
     #[cfg(feature = "quic")]
     GenCert {
@@ -192,6 +200,8 @@ async fn run_with_client<C: ProtocolClient>(
             level,
             logger,
         } => commands::log_level::run(&mut client, node, level, logger.unwrap_or_default()).await?,
+        Command::Stop => commands::stop::stop(&mut client).await?,
+        Command::ClearStop => commands::stop::clear(&mut client).await?,
         #[cfg(feature = "quic")]
         Command::GenCert { .. } => unreachable!("handled before connecting"),
     }
@@ -262,5 +272,34 @@ mod tests {
         .expect_err("list nodes error response should fail");
 
         assert_eq!(err.to_string(), "missing graph");
+    }
+
+    #[tokio::test]
+    async fn stop_succeeds_only_if_the_hold_was_published() {
+        let stop = |hold_published, detail: &str| {
+            let reply = Response::StopLatched {
+                hold_published,
+                detail: detail.into(),
+            };
+            run_with_client(FakeClient::with_response(reply), Command::Stop, false)
+        };
+        stop(true, "hold published for 2 joints").await.unwrap();
+        let err = stop(false, "hold NOT published: joint state stale")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "software stop latched, but hold NOT published: joint state stale"
+        );
+    }
+
+    #[tokio::test]
+    async fn clear_stop_needs_the_agents_confirmation() {
+        let clear = |latched| {
+            let reply = Response::StopState { latched };
+            run_with_client(FakeClient::with_response(reply), Command::ClearStop, false)
+        };
+        clear(false).await.unwrap();
+        clear(true).await.unwrap_err();
     }
 }

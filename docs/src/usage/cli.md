@@ -116,6 +116,23 @@ talos-cli set-param /talos_agent rate 50.0
 The agent reaches each node through the standard `rcl_interfaces` parameter
 services, so the target node must be running.
 
+## Software Stop
+
+```bash
+talos-cli stop
+talos-cli clear-stop
+```
+
+`stop` latches the agent's software stop, even while another client holds the
+control session: the agent publishes a hold and refuses joint commands until
+`clear-stop`. It prints what the agent did and exits non-zero if the agent did
+not confirm the latch, or latched but could not publish the hold. The message
+says which. `clear-stop` causes no motion and restores no control session.
+
+This is **not an e-stop**: it does nothing if the agent, the network or the
+computer is down, and only affects joint commands sent through Talos. See
+[Limits Of The Software Stop](../features/joint-control.md#limits-of-the-software-stop).
+
 ## JSON Output
 
 The global `--json` flag switches to machine-readable output for piping into
@@ -129,7 +146,7 @@ tools such as `jq`:
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
 | `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped}` object per line per second |
 
-`set-param`, `graph` and `record` ignore `--json`; errors still go to stderr
+`set-param`, `graph`, `record`, `stop` and `clear-stop` ignore `--json`; errors still go to stderr
 with a non-zero exit.
 
 ```bash

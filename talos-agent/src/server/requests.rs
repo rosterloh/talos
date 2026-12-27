@@ -4,7 +4,8 @@ use talos_common::protocol::types::TopicSub;
 
 use super::RouterHandle;
 use super::control::{
-    ControlHandle, configured_poses, execute_pose, heartbeat, set_joint_position, start_session,
+    ControlHandle, clear_stop, configured_poses, execute_pose, heartbeat, set_joint_position,
+    start_session, stop, stop_state,
 };
 use super::graph::{list_nodes, list_topics, topic_endpoints};
 use super::logger_levels::{get_logger_level, set_logger_level};
@@ -95,6 +96,9 @@ pub(super) async fn handle_control_request(
         Request::ExecutePose { name } => {
             execute_pose(config, router, joint_publisher, control, client_id, name).await
         }
+        Request::Stop => stop(config, router, joint_publisher, control, client_id).await,
+        Request::ClearStop => clear_stop(control, client_id).await,
+        Request::GetStopState => stop_state(control).await,
         Request::ListParameters { node } => list_parameters(node, graph_handle).await,
         Request::GetParameters { node, names } => get_parameters(node, names, graph_handle).await,
         Request::SetParameter { node, name, value } => {
