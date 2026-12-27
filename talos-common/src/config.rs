@@ -271,12 +271,17 @@ impl QuicClientSettings {
 /// `SensorData` maps to `QOS_PROFILE_SENSOR_DATA`: BestEffort reliability, Volatile durability,
 /// KeepLast history with depth 5. Suitable for high-rate sensor topics (laser, IMU, etc.)
 /// where occasional message loss is acceptable and low latency matters.
+///
+/// `TransientLocal` is `Default` with TransientLocal durability: it also receives what a
+/// transient-local publisher sent before the agent started. Suitable for topics published once,
+/// such as `/robot_description`. It never matches a volatile publisher.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QosProfile {
     #[default]
     Default,
     SensorData,
+    TransientLocal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,6 +446,17 @@ mod tests {
         "#;
         let sub: SubscriptionConfig = toml::from_str(toml).unwrap();
         assert!(matches!(sub.qos, QosProfile::SensorData));
+    }
+
+    #[test]
+    fn subscription_with_transient_local_qos_parses_correctly() {
+        let toml = r#"
+            topic = "/robot_description"
+            type  = "std_msgs/msg/String"
+            qos   = "transient_local"
+        "#;
+        let sub: SubscriptionConfig = toml::from_str(toml).unwrap();
+        assert!(matches!(sub.qos, QosProfile::TransientLocal));
     }
 
     #[test]

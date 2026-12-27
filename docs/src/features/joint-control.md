@@ -32,6 +32,34 @@ When `[control]` is configured, clients can send:
 The agent publishes command messages to the configured control topic. If control
 is not configured, the agent returns an error for command requests.
 
+## Joint Limits
+
+The agent checks every joint command and pose against the latest URDF from
+`/robot_description` before publishing it. It refuses a bad command and never
+clamps it; the error names the joint, the value and the allowed range. (The TUI
+clamps its own input first, so a TUI user normally sees a clamp, not an error.)
+
+| Joint in the URDF | Accepted positions |
+| --- | --- |
+| Revolute or prismatic with limits | `lower` to `upper`, both included |
+| Revolute or prismatic without usable limits | none |
+| Continuous | any finite value |
+| Fixed, floating, planar, or not in the URDF | none |
+
+- NaN and infinity are always refused.
+- Limits are usable when both are finite and `lower` is less than `upper`.
+- A pose is all or nothing: if one joint fails, nothing is published.
+- With no URDF, every command is refused. Subscribe `/robot_description` with
+  `qos = "transient_local"`: it is normally published once, so an agent that
+  starts later misses it with any other profile.
+- A new URDF replaces the old limits at once. If it can't be parsed, the agent
+  logs a warning and refuses every command until a valid one arrives; it does
+  not fall back to the old limits.
+
+The hold that ends a [control session](#control-session) is not checked. It
+repeats measured positions, and a joint can sit slightly outside its limits.
+Blocking the hold would leave the controller chasing the last command.
+
 ## Control Session
 
 Commands need a live control session, a heartbeat lease held by one connection
@@ -59,9 +87,12 @@ The session is the connection: there is no session id on the wire, so a
 reconnecting client starts a new session. There is no explicit release; the
 TUI keeps its lease, once taken, until it disconnects.
 
-### Limits
+### What This Does Not Cover
 
-This is a software deadman only. A hold proves the agent published a command,
+Joint limits cover position only. A target inside the limits can still be a
+large step, so speed and effort limits stay with the downstream controller.
+
+The control session is a software deadman only. A hold proves the agent published a command,
 not that the robot stopped. If the agent itself dies, no hold is published, so
 crash safety still needs a command timeout in the downstream controller and a
 hardware e-stop. Any client in `allowed_clients` can take an idle lease. With
@@ -70,4 +101,5 @@ hardware e-stop. Any client in `allowed_clients` can take an idle lease. With
 ## Pose Presets
 
 Pose presets are configured in TOML under `[poses.<name>]`. The TUI displays
-available poses and can request execution by name.
+available poses and can request execution by name. A pose is checked against the
+[joint limits](#joint-limits) when it is executed, not when the config loads.

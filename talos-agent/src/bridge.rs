@@ -15,6 +15,7 @@ fn subscription_options<'a>(topic: &'a str, qos: &QosProfile) -> rclrs::Primitiv
     match qos {
         QosProfile::Default => topic.into_primitive_options(),
         QosProfile::SensorData => topic.sensor_data_qos(),
+        QosProfile::TransientLocal => topic.reliable().transient_local(),
     }
 }
 

@@ -129,8 +129,10 @@ At least one transport must be configured for the agent to serve clients.
 ## Topic Subscriptions
 
 The agent subscribes to configured topics with compiled-in ROS 2 message types.
-An optional `qos` field selects the QoS profile; when omitted it defaults to
-`"default"` (Reliable, Volatile, KeepLast — depth inherited from rclrs default).
+An optional `qos` field selects the
+[QoS profile](../features/topic-observation.md#qos-profiles); when omitted it
+defaults to `"default"` (Reliable, Volatile, KeepLast — depth inherited from
+rclrs default).
 
 ```toml
 [[subscriptions]]
@@ -144,6 +146,7 @@ type = "geometry_msgs/msg/Twist"
 [[subscriptions]]
 topic = "/robot_description"
 type = "std_msgs/msg/String"
+qos = "transient_local"  # published once; also reaches an agent started later
 
 [[subscriptions]]
 topic = "/joint_states"
@@ -232,4 +235,7 @@ elbow = 1.57
 
 If control is not configured, joint command requests return an error. With
 control, commands need a live control session; see
-[Joint Control](../features/joint-control.md#control-session).
+[Joint Control](../features/joint-control.md#control-session). They also need a
+`/robot_description` subscription with `qos = "transient_local"`, because the
+agent refuses commands until it knows the
+[joint limits](../features/joint-control.md#joint-limits).

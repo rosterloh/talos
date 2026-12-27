@@ -31,7 +31,7 @@ it logs the fingerprint of its certificate, for the client config.
 Ctrl-C (SIGINT) stops serving clients, stops the ROS 2 node and exits with
 status 0. SIGTERM ends the process at once. Neither publishes a joint hold, even
 if a client holds a control session; see
-[Joint Control](../features/joint-control.md#limits). The UDS socket file stays
+[Joint Control](../features/joint-control.md#what-this-does-not-cover). The UDS socket file stays
 behind and is replaced on the next start.
 
 ## ROS 2 Environment

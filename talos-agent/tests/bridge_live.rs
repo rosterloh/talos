@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use rclrs::CreateBasicExecutor;
+use rclrs::{CreateBasicExecutor, IntoPrimitiveOptions};
 use ros_env::std_msgs;
 use talos_common::config::{
     AgentConfig, QosProfile, SubscriptionConfig, TransportSettings, UdsTransportConfig,
@@ -48,7 +48,7 @@ const PAYLOAD: &str = "live";
 /// Generous enough to absorb DDS discovery on a loaded CI runner.
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(20);
 
-fn test_config() -> Arc<AgentConfig> {
+fn test_config(topic: &str, qos: QosProfile) -> Arc<AgentConfig> {
     Arc::new(AgentConfig {
         transport: TransportSettings {
             uds: Some(UdsTransportConfig {
@@ -57,9 +57,9 @@ fn test_config() -> Arc<AgentConfig> {
             quic: None,
         },
         subscriptions: vec![SubscriptionConfig {
-            topic: TOPIC.to_string(),
+            topic: topic.to_string(),
             msg_type: "std_msgs/msg/String".to_string(),
-            qos: QosProfile::Default,
+            qos,
             expected_hz: None,
             rate_tolerance_pct: None,
             max_gap_ms: None,
@@ -97,7 +97,7 @@ fn publish_until_stopped(stop: Arc<AtomicBool>) {
 
 /// The bridge spins until its future is dropped, so its runtime is parked on a
 /// detached thread and torn down by process exit rather than joined.
-fn spawn_bridge(out_tx: std::sync::mpsc::Sender<Response>) {
+fn spawn_bridge(config: Arc<AgentConfig>, out_tx: std::sync::mpsc::Sender<Response>) {
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -120,7 +120,7 @@ fn spawn_bridge(out_tx: std::sync::mpsc::Sender<Response>) {
             let joint_publisher: JointPublisher = Arc::new(Mutex::new(None));
             let graph_handle: GraphHandle = Arc::new(Mutex::new(None));
             tokio::spawn(talos_agent::bridge::run(
-                test_config(),
+                config,
                 bridge_tx,
                 joint_publisher,
                 graph_handle,
@@ -135,7 +135,7 @@ fn spawn_bridge(out_tx: std::sync::mpsc::Sender<Response>) {
 #[test]
 fn bridge_forwards_live_topic_data() {
     let (out_tx, out_rx) = std::sync::mpsc::channel();
-    spawn_bridge(out_tx);
+    spawn_bridge(test_config(TOPIC, QosProfile::Default), out_tx);
 
     let stop = Arc::new(AtomicBool::new(false));
     let publisher = {
@@ -160,4 +160,33 @@ fn bridge_forwards_live_topic_data() {
     let _ = publisher.join();
 
     assert_eq!(data, DynValue::String(PAYLOAD.to_string()));
+}
+
+/// `/robot_description` is published once, transient local. An agent started
+/// afterwards must still get it, or it could never check joint limits.
+#[test]
+fn transient_local_subscription_receives_an_earlier_message() {
+    const LATCHED: &str = "/talos_bridge_latched_test";
+    let context = rclrs::Context::default_from_env().expect("publisher context");
+    let executor = context.create_basic_executor();
+    let node = executor
+        .create_node("talos_bridge_latched_test_publisher")
+        .expect("publisher node");
+    let publisher = node
+        .create_publisher::<std_msgs::msg::String>(LATCHED.reliable().transient_local())
+        .expect("publisher");
+    publisher
+        .publish(std_msgs::msg::String {
+            data: PAYLOAD.to_string(),
+        })
+        .expect("publish once");
+
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    spawn_bridge(test_config(LATCHED, QosProfile::TransientLocal), out_tx);
+    match out_rx.recv_timeout(DELIVERY_TIMEOUT) {
+        Ok(Response::TopicData { data, .. }) => {
+            assert_eq!(data, DynValue::String(PAYLOAD.to_string()))
+        }
+        other => panic!("message published before the bridge started was lost: {other:?}"),
+    }
 }

@@ -32,7 +32,11 @@ pub async fn start_control(
     );
     let control: ControlHandle = Arc::new(TokioMutex::new(ControlLease::new(window)));
     if let Some(c) = &config.control {
-        router.lock().await.keep_latest(&c.state_topic);
+        {
+            let mut router = router.lock().await;
+            router.keep_latest(&c.state_topic);
+            router.track_limits();
+        }
         let (config, router, joint_publisher, control) = (
             Arc::clone(config),
             Arc::clone(router),
@@ -123,6 +127,9 @@ pub(super) async fn end_session(
 
 /// Publish the latest joint state on the control topic so the controller stops
 /// where the joints are. Returns the outcome, already logged.
+///
+/// Not checked against the joint limits: a joint can rest slightly outside
+/// them, and refusing would leave the controller chasing the last command.
 async fn hold_joints(
     config: &AgentConfig,
     router: &RouterHandle,
@@ -222,6 +229,7 @@ fn joint_positions(state: &DynValue) -> Option<(Vec<String>, Vec<f64>)> {
 
 pub(super) async fn set_joint_position(
     config: &AgentConfig,
+    router: &RouterHandle,
     joint_publisher: &JointPublisher,
     control: &ControlHandle,
     client: ClientId,
@@ -231,37 +239,22 @@ pub(super) async fn set_joint_position(
     if config.control.is_none() {
         return Response::Error("control not configured".into());
     }
-    // Held across the publish so a hold for a lapsing lease can't be overtaken.
-    let mut lease = control.lock().await;
-    if let Err(e) = lease.check(client, Instant::now()) {
-        return Response::Error(e.to_string());
-    }
-
-    let guard = joint_publisher.lock().await;
-    match guard.as_ref() {
-        Some(publisher) => {
-            let msg = sensor_msgs::msg::JointState {
-                name: vec![joint.to_string()],
-                position: vec![position],
-                ..Default::default()
-            };
-            match publisher.publish(msg) {
-                Ok(()) => {
-                    info!(joint = %joint, position = %position, "published joint command");
-                    Response::Ok("joint command published".into())
-                }
-                Err(e) => {
-                    error!("failed to publish joint command: {e}");
-                    Response::Error(format!("publish failed: {e}"))
-                }
-            }
+    let command = vec![(joint.to_string(), position)];
+    match publish_command(router, joint_publisher, control, client, command).await {
+        Ok(()) => {
+            info!(joint = %joint, position = %position, "published joint command");
+            Response::Ok("joint command published".into())
         }
-        None => Response::Error("joint publisher not ready".into()),
+        Err(e) => {
+            warn!(client, joint = %joint, "joint command refused: {e}");
+            Response::Error(e)
+        }
     }
 }
 
 pub(super) async fn execute_pose(
     config: &AgentConfig,
+    router: &RouterHandle,
     joint_publisher: &JointPublisher,
     control: &ControlHandle,
     client: ClientId,
@@ -270,37 +263,54 @@ pub(super) async fn execute_pose(
     if config.control.is_none() {
         return Response::Error("control not configured".into());
     }
-
-    match config.poses.get(name) {
-        Some(positions) => {
-            let mut lease = control.lock().await;
-            if let Err(e) = lease.check(client, Instant::now()) {
-                return Response::Error(e.to_string());
-            }
-            let guard = joint_publisher.lock().await;
-            match guard.as_ref() {
-                Some(publisher) => {
-                    let mut msg = sensor_msgs::msg::JointState::default();
-                    let (names, pos): (Vec<_>, Vec<_>) =
-                        positions.iter().map(|(k, v)| (k.clone(), *v)).unzip();
-                    msg.name = names;
-                    msg.position = pos;
-                    match publisher.publish(msg) {
-                        Ok(()) => {
-                            info!(pose = %name, joints = positions.len(), "published pose");
-                            Response::Ok(format!("pose '{name}' published"))
-                        }
-                        Err(e) => {
-                            error!("failed to publish pose: {e}");
-                            Response::Error(format!("publish failed: {e}"))
-                        }
-                    }
-                }
-                None => Response::Error("joint publisher not ready".into()),
-            }
+    let Some(positions) = config.poses.get(name) else {
+        return Response::Error(format!("unknown pose: {name}"));
+    };
+    let command = positions.iter().map(|(k, v)| (k.clone(), *v)).collect();
+    match publish_command(router, joint_publisher, control, client, command).await {
+        Ok(()) => {
+            info!(pose = %name, joints = positions.len(), "published pose");
+            Response::Ok(format!("pose '{name}' published"))
         }
-        None => Response::Error(format!("unknown pose: {name}")),
+        Err(e) => {
+            warn!(client, pose = %name, "pose refused: {e}");
+            Response::Error(e)
+        }
     }
+}
+
+/// Publish a client's command, or nothing. Every client command goes through
+/// here, so none skips the lease or the joint limits.
+async fn publish_command(
+    router: &RouterHandle,
+    joint_publisher: &JointPublisher,
+    control: &ControlHandle,
+    client: ClientId,
+    command: Vec<(String, f64)>,
+) -> Result<(), String> {
+    // Held across the publish so a hold for a lapsing lease can't be overtaken.
+    let mut lease = control.lock().await;
+    lease
+        .check(client, Instant::now())
+        .map_err(|e| e.to_string())?;
+    router
+        .lock()
+        .await
+        .check_command(command.iter().map(|(joint, p)| (joint.as_str(), *p)))?;
+
+    let guard = joint_publisher.lock().await;
+    let publisher = guard.as_ref().ok_or("joint publisher not ready")?;
+    let (name, position) = command.into_iter().unzip();
+    publisher
+        .publish(sensor_msgs::msg::JointState {
+            name,
+            position,
+            ..Default::default()
+        })
+        .map_err(|e| {
+            error!("failed to publish joint command: {e}");
+            format!("publish failed: {e}")
+        })
 }
 
 pub(super) fn configured_poses(config: &AgentConfig) -> Vec<PoseInfo> {

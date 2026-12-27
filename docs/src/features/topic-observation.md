@@ -23,13 +23,14 @@ Support for arbitrary ROS 2 message definitions is future work.
 
 ## QoS Profiles
 
-Each subscription can specify a `qos` field in the config. Two profiles are
+Each subscription can specify a `qos` field in the config. Three profiles are
 available:
 
 | Profile       | Reliability | Durability | History      | Typical use        |
 |---------------|-------------|------------|--------------|--------------------|
 | `default`     | Reliable    | Volatile   | KeepLast (rclrs default) | Control, odometry  |
 | `sensor_data` | BestEffort  | Volatile   | KeepLast(5)              | Laser, IMU, camera |
+| `transient_local` | Reliable | TransientLocal | KeepLast (rclrs default) | Topics published once, such as `/robot_description` |
 
 When `qos` is omitted the `default` profile is used, preserving existing
 behavior.
@@ -38,6 +39,9 @@ High-rate sensor topics (`sensor_msgs/msg/LaserScan`, `sensor_msgs/msg/Imu`)
 should generally use `sensor_data` QoS. A reliable publisher (e.g. a nav stack
 node) is compatible with a best-effort subscriber, so `sensor_data` is safe to
 use even when the publisher uses reliable QoS.
+
+With `transient_local` the agent also receives messages published before it
+started. The publisher must be transient local too; a volatile one never matches.
 
 ## Endpoint QoS
 

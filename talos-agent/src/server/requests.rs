@@ -83,6 +83,7 @@ pub(super) async fn handle_control_request(
         Request::SetJointPosition { joint, position } => {
             set_joint_position(
                 config,
+                router,
                 joint_publisher,
                 control,
                 client_id,
@@ -92,7 +93,7 @@ pub(super) async fn handle_control_request(
             .await
         }
         Request::ExecutePose { name } => {
-            execute_pose(config, joint_publisher, control, client_id, name).await
+            execute_pose(config, router, joint_publisher, control, client_id, name).await
         }
         Request::ListParameters { node } => list_parameters(node, graph_handle).await,
         Request::GetParameters { node, names } => get_parameters(node, names, graph_handle).await,
