@@ -3496,8 +3496,10 @@ dependencies = [
 [[package]]
 name = "mesh-loader"
 version = "0.1.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47168834301d6956a01e8e0a7772891a40918067c18d02c34d0932739426b7d2"
+source = "git+https://github.com/rosterloh/mesh-loader?rev=a9df5511408aecc4d59e06df16ebddda8d8fa7ec#a9df5511408aecc4d59e06df16ebddda8d8fa7ec"
+dependencies = [
+ "roxmltree",
+]
 
 [[package]]
 name = "minimal-lexical"

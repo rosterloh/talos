@@ -97,6 +97,7 @@ pub fn bounds(mesh: &TriMesh) -> (Vec3, Vec3) {
 enum Format {
     Stl,
     Obj,
+    Dae,
 }
 
 impl Format {
@@ -105,12 +106,8 @@ impl Format {
         match ext.to_ascii_lowercase().to_str() {
             Some("stl") => Ok(Self::Stl),
             Some("obj") => Ok(Self::Obj),
-            Some("dae") => Err(
-                "DAE is not supported yet: the mesh-loader crate puts some DAE parts \
-                 in the wrong place, so its DAE support is switched off"
-                    .into(),
-            ),
-            _ => Err("unsupported mesh format, expected .stl or .obj".into()),
+            Some("dae") => Ok(Self::Dae),
+            _ => Err("unsupported mesh format, expected .stl, .obj or .dae".into()),
         }
     }
 }
@@ -187,6 +184,9 @@ fn parse(bytes: &[u8], format: Format) -> Result<TriMesh, String> {
         Format::Obj => mesh_loader::obj::from_slice(bytes, None, |_| {
             Err::<Vec<u8>, _>(io::ErrorKind::Unsupported.into())
         }),
+        // One mesh per use of a geometry, placed and in metres. Bytes only, so the images
+        // it names are not looked for. `up_axis` is ignored, as in RViz.
+        Format::Dae => mesh_loader::collada::from_slice(bytes),
     })
     .map_err(|_| "the mesh parser panicked")?
     .map_err(|e| e.to_string())?;
@@ -213,7 +213,7 @@ fn parse(bytes: &[u8], format: Format) -> Result<TriMesh, String> {
                 }
             }
             let [a, b, c] = corners;
-            // Many exporters write zero STL normals, and OBJ normals are optional.
+            // Many exporters write zero STL normals; OBJ and DAE normals are optional.
             let flat = (b - a).cross(c - a).normalize_or(Vec3::Z);
             for (corner, &i) in corners.iter().zip(face) {
                 let given = m.normals.get(i as usize).map_or(Vec3::ZERO, |&n| n.into());

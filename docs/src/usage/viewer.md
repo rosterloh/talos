@@ -19,9 +19,9 @@ ROS. It needs a GPU adapter through wgpu; on a machine without one, set
 
 ## Meshes
 
-STL (binary and ASCII) and OBJ visuals are read from local disk. The mesh
-`scale`, mirrored ones included, and the visual's origin are applied. A mesh
-filename can be:
+STL (binary and ASCII), OBJ and DAE (COLLADA) visuals are read from local disk.
+The mesh `scale`, mirrored ones included, and the visual's origin are applied.
+A mesh filename can be:
 
 - `package://<pkg>/<file>`: read from `<DIR>/<pkg>/<file>`, where `<DIR>` is a
   `--package-path`. Give the directory that holds the package directories, not
@@ -39,10 +39,10 @@ A mesh that is missing, broken, unsupported, over 64 MiB or over 2 million
 triangles is skipped with a warning naming the file, and the rest of the robot
 is drawn. Collision geometry is never drawn in its place.
 
-DAE (COLLADA) meshes are not supported yet: the `mesh-loader` crate puts some
-DAE parts in the wrong place, so its DAE support is switched off. This affects
-many common robots, including Universal Robots (UR) and Franka arms, whose
-visual meshes are DAE: those links are missing from the view.
+For DAE files, the unit in the file is applied first and the URDF `scale` on
+top. `<up_axis>` is ignored, as in RViz: a Y-up file is not turned, so correct
+it with the visual's origin if needed. Image files named in a DAE are never
+opened.
 
 ## Crates
 
@@ -57,10 +57,12 @@ visual meshes are DAE: those links are missing from the view.
 
 ## Limitations
 
-- DAE mesh visuals are skipped with a warning (see [Meshes](#meshes)).
 - Mesh files must be on this machine; the agent does not serve them yet.
 - Colours and textures stored in mesh files are ignored; the URDF material is
-  used.
+  used, or grey if there is none. UR and Franka arms, for example, are all grey.
+- Geometry in a DAE that its scene does not use, or that is skinned
+  (`<instance_controller>`), is drawn at the visual's origin without the file's
+  unit, so usually in the wrong place and at the wrong size.
 - Capsules are drawn as cylinders.
 - Translucent material colours are drawn opaque.
 - Revolute and prismatic joints whose limits are equal, missing or too large
