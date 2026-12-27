@@ -1,10 +1,13 @@
 //! Offscreen wgpu renderer: draws a [`Robot`] into a texture Slint can display.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use slint::wgpu_30::wgpu;
 use talos_urdf::{Mat4, Robot, TriMesh, Vec3};
 use wgpu::util::DeviceExt;
+
+use crate::mesh::{self, Meshes};
 
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -58,6 +61,8 @@ impl OrbitCamera {
     }
 }
 
+/// Clones share the GPU buffers.
+#[derive(Clone)]
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -75,8 +80,7 @@ pub struct Renderer {
     draw_group: wgpu::BindGroup,
     /// The robot the buffers below were sized for, so `render` cannot mismatch them.
     robot: Robot,
-    /// One per robot visual; `None` for meshes.
-    // shortcut: mesh visuals are not drawn, load STL/DAE/OBJ when live /robot_description needs real robots.
+    /// One per robot visual; `None` for meshes that did not load.
     meshes: Vec<Option<GpuMesh>>,
     grid: (wgpu::Buffer, u32),
     target: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -114,7 +118,7 @@ fn uniform_layout(device: &wgpu::Device, dynamic: bool) -> wgpu::BindGroupLayout
 }
 
 impl Renderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, robot: &Robot) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, robot: &Robot, meshes: &Meshes) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let camera_layout = uniform_layout(device, false);
         let draw_layout = uniform_layout(device, true);
@@ -202,6 +206,23 @@ impl Renderer {
             count: mesh.indices.len() as u32,
         };
 
+        // Visuals that share a mesh file share its buffers.
+        let mut uploaded: HashMap<*const TriMesh, GpuMesh> = HashMap::new();
+        let visual_meshes = robot
+            .visuals
+            .iter()
+            .enumerate()
+            .map(|(i, v)| match meshes.get(&i) {
+                Some(m) => Some(
+                    uploaded
+                        .entry(Rc::as_ptr(m))
+                        .or_insert_with(|| upload(m))
+                        .clone(),
+                ),
+                None => v.shape.tessellate().map(|m| upload(&m)),
+            })
+            .collect();
+
         // One segment per cell: on lavapipe, long lines crossing the near plane rasterized as filled shapes.
         let cells = (-GRID_HALF_CELLS..GRID_HALF_CELLS).map(|i| i as f32 * GRID_CELL_M);
         let grid: Vec<[f32; 6]> = (-GRID_HALF_CELLS..=GRID_HALF_CELLS)
@@ -224,11 +245,7 @@ impl Renderer {
             draw_group: group(&draw_layout, &draws, size_of::<Draw>() as u64),
             camera,
             draws,
-            meshes: robot
-                .visuals
-                .iter()
-                .map(|v| v.shape.tessellate().map(|m| upload(&m)))
-                .collect(),
+            meshes: visual_meshes,
             grid: (
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: None,
@@ -304,7 +321,11 @@ impl Renderer {
         put(0, Mat4::IDENTITY, [0.45, 0.45, 0.5, 1.0]);
         let link_poses = self.robot.link_poses(positions);
         for (i, v) in self.robot.visuals.iter().enumerate() {
-            put(i + 1, link_poses[v.link] * v.origin, v.color);
+            put(
+                i + 1,
+                link_poses[v.link] * mesh::local_transform(v),
+                v.color,
+            );
         }
         self.queue.write_buffer(&self.draws, 0, &draws);
 

@@ -3494,6 +3494,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesh-loader"
+version = "0.1.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47168834301d6956a01e8e0a7772891a40918067c18d02c34d0932739426b7d2"
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5995,9 +6001,12 @@ name = "talos-viewer"
 version = "1.0.1"
 dependencies = [
  "bytemuck",
+ "clap",
  "fontique",
+ "mesh-loader",
  "slint",
  "talos-urdf",
+ "tempfile",
 ]
 
 [[package]]

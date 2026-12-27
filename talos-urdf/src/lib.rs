@@ -417,7 +417,7 @@ impl Shape {
             Shape::Box { size } => size.length() / 2.0,
             Shape::Cylinder { radius, length } => radius.hypot(length / 2.0),
             Shape::Sphere { radius } => radius,
-            // shortcut: mesh extent unknown until meshes load, use their bounds then.
+            // Unknown here: whoever loads the file has its bounds.
             Shape::Mesh { .. } => 0.0,
         }
     }

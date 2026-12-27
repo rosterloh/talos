@@ -19,8 +19,11 @@ struct VertexOutput {
 fn vs_main(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>) -> VertexOutput {
     var out: VertexOutput;
     out.position = camera.view_proj * draw.model * vec4<f32>(position, 1.0);
-    // Models are rigid (pose * origin), so the model matrix transforms normals too.
-    out.normal = (draw.model * vec4<f32>(normal, 0.0)).xyz;
+    // Models are rotation * scale (mesh scale, maybe mirrored): dividing by scale^2 first
+    // makes the model matrix act as its inverse transpose, which normals need.
+    let m = draw.model;
+    let scale2 = vec3<f32>(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]));
+    out.normal = (m * vec4<f32>(normal / scale2, 0.0)).xyz;
     return out;
 }
 

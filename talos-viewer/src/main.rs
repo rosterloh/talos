@@ -1,18 +1,33 @@
 //! Slint 3D URDF viewer: orbit a robot model and drive its joints with sliders.
-//!
-//! Usage: `talos-viewer [path/to/robot.urdf]` (defaults to the bundled demo arm).
 
+mod mesh;
 mod renderer;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use clap::Parser;
+use mesh::Meshes;
 use renderer::{MAX_DISTANCE, MIN_DISTANCE, OrbitCamera, Renderer};
 use slint::wgpu_30::WGPUConfiguration;
 use slint::{Model, VecModel};
 use talos_urdf::{Joint, JointKind, Robot, Shape, Vec3};
+
+/// 3D URDF viewer
+#[derive(Parser)]
+#[command(name = "talos-viewer")]
+struct Cli {
+    /// URDF file to show (default: a bundled demo arm)
+    urdf: Option<PathBuf>,
+
+    /// Directory holding ROS packages: package://<pkg>/... is read from <DIR>/<pkg>/...
+    /// Repeat to search several; the first one holding <pkg> is used
+    #[arg(long, value_name = "DIR")]
+    package_path: Vec<PathBuf>,
+}
 
 slint::slint! {
     #[edition = "1.19"]
@@ -82,6 +97,7 @@ slint::slint! {
 
 struct State {
     robot: Robot,
+    meshes: Meshes,
     positions: HashMap<String, f64>,
     camera: OrbitCamera,
     renderer: Option<Renderer>,
@@ -132,17 +148,25 @@ fn sliders(robot: &Robot, positions: &HashMap<String, f64>) -> Vec<JointSlider> 
 }
 
 /// Frame the drawn visuals at the start pose, or the link origins when none are drawn.
-fn initial_camera(robot: &Robot, positions: &HashMap<String, f64>) -> OrbitCamera {
+fn initial_camera(robot: &Robot, positions: &HashMap<String, f64>, meshes: &Meshes) -> OrbitCamera {
     let poses = robot.link_poses(positions);
     // Drawn visuals only: an empty `world` link or a skipped mesh far away must not pull
-    // the target off what is on screen. Include meshes once they are loaded.
+    // the target off what is on screen.
     let spheres: Vec<(Vec3, f32)> = robot
         .visuals
         .iter()
-        .filter(|v| !matches!(v.shape, Shape::Mesh { .. }))
-        .map(|v| {
-            let centre = (poses[v.link] * v.origin).w_axis.truncate();
-            (centre, v.shape.bounding_radius())
+        .enumerate()
+        .filter_map(|(i, v)| {
+            let (centre, radius) = match (&v.shape, meshes.get(&i)) {
+                (Shape::Mesh { scale, .. }, Some(m)) => {
+                    let (lo, hi) = mesh::bounds(m);
+                    ((lo + hi) / 2.0, ((hi - lo) / 2.0 * *scale).length())
+                }
+                (Shape::Mesh { .. }, None) => return None,
+                _ => (Vec3::ZERO, v.shape.bounding_radius()),
+            };
+            let model = poses[v.link] * mesh::local_transform(v);
+            Some((model.transform_point3(centre), radius))
         })
         .collect();
     let spheres = if spheres.is_empty() {
@@ -166,17 +190,18 @@ fn initial_camera(robot: &Robot, positions: &HashMap<String, f64>) -> OrbitCamer
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let xml = match std::env::args_os().nth(1).map(std::path::PathBuf::from) {
+    let cli = Cli::parse();
+    let xml = match &cli.urdf {
         Some(path) => {
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
+            std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
         }
         None => include_str!("../demo.urdf").to_owned(),
     };
     let robot = Robot::from_urdf_str(&xml)?;
-    for v in &robot.visuals {
-        if let talos_urdf::Shape::Mesh { filename, .. } = &v.shape {
-            eprintln!("skipping mesh {filename}: mesh loading is not supported yet");
-        }
+    let urdf_dir = cli.urdf.as_deref().and_then(|p| p.parent());
+    let (meshes, warnings) = mesh::load(&robot, urdf_dir, &cli.package_path);
+    for w in warnings {
+        eprintln!("warning: {w}");
     }
 
     slint::BackendSelector::new()
@@ -189,9 +214,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_joints(joints.clone().into());
 
     let state = Rc::new(RefCell::new(State {
-        camera: initial_camera(&robot, &positions),
+        camera: initial_camera(&robot, &positions, &meshes),
         positions,
         renderer: None,
+        meshes,
         robot,
     }));
 
@@ -234,7 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 slint::RenderingState::RenderingSetup,
                 slint::GraphicsAPI::WGPU30 { device, queue, .. },
             ) => {
-                state.renderer = Some(Renderer::new(device, queue, &state.robot));
+                state.renderer = Some(Renderer::new(device, queue, &state.robot, &state.meshes));
             }
             (slint::RenderingState::BeforeRendering, _) => {
                 let (Some(renderer), Some(app)) = (state.renderer.as_mut(), weak.upgrade()) else {
