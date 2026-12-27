@@ -10,7 +10,7 @@ use tracing::{error, info, warn};
 
 use super::RouterHandle;
 use crate::JointPublisher;
-use crate::lease::ControlLease;
+use crate::lease::{ControlLease, LeaseError};
 use crate::router::ClientId;
 
 /// The joint-control lease shared by every client handler and the expiry monitor.
@@ -53,7 +53,7 @@ pub async fn start_control(
                     let outcome =
                         hold_joints(&config, &router, &joint_publisher, client, "lease expired")
                             .await;
-                    lease.note_expired(client, outcome);
+                    lease.note_expired(client, outcome.unwrap_or_else(|e| e));
                 }
             }
         });
@@ -71,6 +71,9 @@ pub(super) async fn start_session(
         return Response::Error("control not configured".into());
     };
     let mut lease = control.lock().await;
+    if lease.stop_latched() {
+        return Response::Error(LeaseError::StopLatched.to_string());
+    }
     // Refuse rather than grant a lease the agent couldn't end with a hold.
     if router.lock().await.latest(&c.state_topic).is_none() {
         return Response::Error(format!(
@@ -114,7 +117,8 @@ pub(super) async fn end_session(
 ) {
     let mut lease = control.lock().await;
     if lease.disconnect(client) {
-        hold_joints(
+        // The outcome is logged, and nobody is left to tell.
+        let _ = hold_joints(
             config,
             router,
             joint_publisher,
@@ -125,8 +129,43 @@ pub(super) async fn end_session(
     }
 }
 
+/// Latch the software stop for any client and hold the joints, lease or not.
+/// Repeating it holds again, so a hold that failed can be retried.
+pub(super) async fn stop(
+    config: &AgentConfig,
+    router: &RouterHandle,
+    joint_publisher: &JointPublisher,
+    control: &ControlHandle,
+    client: ClientId,
+) -> Response {
+    // Commands publish under this lock too: one already past its check goes out
+    // before the hold, and any later one meets the latch.
+    let mut lease = control.lock().await;
+    let owner = lease.latch_stop();
+    warn!(client, lease_owner = ?owner, "software stop latched");
+    let hold = hold_joints(config, router, joint_publisher, client, "software stop").await;
+    Response::StopLatched {
+        hold_published: hold.is_ok(),
+        detail: hold.unwrap_or_else(|e| e),
+    }
+}
+
+pub(super) async fn clear_stop(control: &ControlHandle, client: ClientId) -> Response {
+    control.lock().await.clear_stop();
+    warn!(client, "software stop cleared");
+    Response::StopState { latched: false }
+}
+
+pub(super) async fn stop_state(control: &ControlHandle) -> Response {
+    Response::StopState {
+        latched: control.lock().await.stop_latched(),
+    }
+}
+
 /// Publish the latest joint state on the control topic so the controller stops
-/// where the joints are. Returns the outcome, already logged.
+/// where the joints are. Returns the outcome, already logged; `Err` means no
+/// hold went out. Joint state older than the heartbeat window is never held:
+/// that could command motion back to an old pose.
 ///
 /// Not checked against the joint limits: a joint can rest slightly outside
 /// them, and refusing would leave the controller chasing the last command.
@@ -136,9 +175,11 @@ async fn hold_joints(
     joint_publisher: &JointPublisher,
     client: ClientId,
     reason: &str,
-) -> String {
+) -> Result<String, String> {
     let Some(c) = &config.control else {
-        return "control not configured".into();
+        let msg = "hold NOT published: control not configured";
+        warn!(client, reason, "{msg}");
+        return Err(msg.into());
     };
     let outcome = match hold_message(c, router).await {
         Ok(msg) => {
@@ -156,16 +197,11 @@ async fn hold_joints(
         }
         Err(e) => Err(e),
     };
-    match outcome {
-        Ok(msg) => {
-            warn!(client, reason, "{msg}");
-            msg
-        }
-        Err(msg) => {
-            error!(client, reason, "{msg}");
-            msg
-        }
+    match &outcome {
+        Ok(msg) => warn!(client, reason, "{msg}"),
+        Err(msg) => error!(client, reason, "{msg}"),
     }
+    outcome
 }
 
 async fn hold_message(

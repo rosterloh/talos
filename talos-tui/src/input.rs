@@ -6,12 +6,16 @@ use talos_common::protocol::messages::Request;
 use talos_common::protocol::types::LOGGER_LEVELS;
 use tokio::sync::mpsc;
 
-use crate::state::{AppState, FilterTarget, JointFocus, LogLevel, Pane, Tab, node_fqn};
+use crate::state::{
+    AppState, FilterTarget, JointFocus, LogLevel, Pane, StopCommand, Tab, node_fqn,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppAction {
     Continue,
     Quit,
+    /// Send this on the stop connection.
+    Stop(StopCommand),
 }
 
 pub fn handle_key_event(
@@ -19,6 +23,22 @@ pub fn handle_key_event(
     cmd_tx: &mpsc::UnboundedSender<Request>,
     key: KeyEvent,
 ) -> AppAction {
+    // First, so it works in help, prompts and editors too.
+    if is_ctrl(key, 's') {
+        state.stop_clear_confirming = false;
+        state.pose_confirming = false;
+        return stop_action(state, StopCommand::Stop);
+    }
+
+    if state.stop_clear_confirming {
+        state.stop_clear_confirming = false;
+        return if key.code == KeyCode::Char('y') {
+            stop_action(state, StopCommand::Clear)
+        } else {
+            AppAction::Continue
+        };
+    }
+
     if state.show_help {
         match key.code {
             KeyCode::Esc | KeyCode::Char('?') => state.show_help = false,
@@ -56,7 +76,12 @@ pub fn handle_key_event(
 
     match key.code {
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => AppAction::Quit,
+        _ if is_ctrl(key, 'r') => {
+            state.stop_clear_confirming = true;
+            AppAction::Continue
+        }
         KeyCode::Esc => {
+            state.stop_notice = None;
             if state.active_tab == Tab::Log {
                 state.log_expanded = false;
             } else {
@@ -207,6 +232,19 @@ pub fn handle_key_event(
             AppAction::Continue
         }
         _ => AppAction::Continue,
+    }
+}
+
+fn is_ctrl(key: KeyEvent, c: char) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char(k) if k.eq_ignore_ascii_case(&c))
+}
+
+fn stop_action(state: &mut AppState, command: StopCommand) -> AppAction {
+    if state.begin_stop_command(command) {
+        AppAction::Stop(command)
+    } else {
+        AppAction::Continue
     }
 }
 
@@ -570,6 +608,78 @@ mod tests {
             Some("error: joint publisher not ready")
         );
         assert_eq!(state.param_status, None);
+    }
+
+    #[test]
+    fn ctrl_s_stops_from_every_tab_prompt_and_editor() {
+        use crate::state::{FilterPrompt, StopNotice};
+
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let modes: [fn(&mut AppState); 7] = [
+            |_| {},
+            |s| s.show_help = true,
+            |s| s.editing_joint = true,
+            |s| s.pose_confirming = true,
+            |s| s.editing_param = true,
+            |s| s.stop_clear_confirming = true,
+            |s| {
+                s.filter_prompt = Some(FilterPrompt {
+                    target: FilterTarget::List,
+                    input: Default::default(),
+                    previous: String::new(),
+                })
+            },
+        ];
+        for tab in Tab::ALL {
+            for mode in modes {
+                let mut state = AppState {
+                    active_tab: tab,
+                    joint_pending: true,
+                    ..Default::default()
+                };
+                mode(&mut state);
+                let action = handle_key_event(&mut state, &tx, ctrl('s'));
+                assert_eq!(action, AppAction::Stop(StopCommand::Stop));
+                assert_eq!(
+                    state.stop_notice,
+                    Some(StopNotice::Sending(StopCommand::Stop))
+                );
+                assert!(state.joint_cancelled);
+                assert!(!state.pose_confirming && !state.stop_clear_confirming);
+                // Holding the key down doesn't queue more.
+                let action = handle_key_event(&mut state, &tx, ctrl('s'));
+                assert_eq!(action, AppAction::Continue);
+            }
+        }
+        // Nothing went to the main connection, such as a subscription toggle.
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn ctrl_r_clears_the_stop_only_after_y() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        let mut state = AppState::default();
+        for (key, expected) in [
+            (KeyCode::Enter, AppAction::Continue),
+            (KeyCode::Char('q'), AppAction::Continue),
+            (KeyCode::Char('y'), AppAction::Stop(StopCommand::Clear)),
+        ] {
+            assert_eq!(
+                handle_key_event(&mut state, &tx, ctrl_r),
+                AppAction::Continue
+            );
+            assert!(state.stop_clear_confirming);
+            assert_eq!(handle_key_event(&mut state, &tx, key.into()), expected);
+            assert!(!state.stop_clear_confirming);
+        }
+        // Plain `y` does nothing, and Ctrl-R no longer refreshes the lists.
+        assert_eq!(
+            handle_key_event(&mut state, &tx, KeyCode::Char('y').into()),
+            AppAction::Continue
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

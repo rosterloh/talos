@@ -1,5 +1,6 @@
 //! Heartbeat lease for joint control: one client at a time may command joints,
-//! and only while it keeps heartbeating. Time is passed in so tests need no clock.
+//! and only while it keeps heartbeating. The software stop latches here too, so
+//! one lock orders it against every command. Time is passed in so tests need no clock.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -12,6 +13,8 @@ pub enum LeaseError {
     HeldByOther,
     /// This client has no live lease.
     NoSession,
+    /// The software stop is latched: nobody may command joints.
+    StopLatched,
     /// This client's lease lapsed; carries what the agent did about it.
     Expired(String),
 }
@@ -21,6 +24,10 @@ impl std::fmt::Display for LeaseError {
         match self {
             Self::HeldByOther => write!(f, "joint control is held by another client"),
             Self::NoSession => write!(f, "no live control session; send StartControlSession"),
+            Self::StopLatched => write!(
+                f,
+                "the software stop is latched; clear it, then start a new control session"
+            ),
             Self::Expired(outcome) => write!(f, "control session expired: {outcome}"),
         }
     }
@@ -33,6 +40,7 @@ pub struct ControlLease {
     owner: Option<(ClientId, Instant)>,
     /// Outcome of a lapsed lease, reported on the owner's next control request.
     expired: HashMap<ClientId, String>,
+    stop_latched: bool,
 }
 
 impl ControlLease {
@@ -41,7 +49,24 @@ impl ControlLease {
             window,
             owner: None,
             expired: HashMap::new(),
+            stop_latched: false,
         }
+    }
+
+    /// Latch the software stop and end any lease, returning its owner. The
+    /// joints now need a hold, whether or not there was one.
+    pub fn latch_stop(&mut self) -> Option<ClientId> {
+        self.stop_latched = true;
+        self.owner.take().map(|(owner, _)| owner)
+    }
+
+    /// Clear the software stop. No lease comes back: clients start a new session.
+    pub fn clear_stop(&mut self) {
+        self.stop_latched = false;
+    }
+
+    pub fn stop_latched(&self) -> bool {
+        self.stop_latched
     }
 
     pub fn window(&self) -> Duration {
@@ -51,6 +76,9 @@ impl ControlLease {
     /// Take or renew the lease. A lapsed lease still blocks others until
     /// [`Self::take_expired`] releases it, so its hold is never skipped.
     pub fn start(&mut self, client: ClientId, now: Instant) -> Result<(), LeaseError> {
+        if self.stop_latched {
+            return Err(LeaseError::StopLatched);
+        }
         match self.owner {
             Some((owner, _)) if owner != client => Err(LeaseError::HeldByOther),
             Some((_, expires)) if now >= expires => Err(lapsed()),
@@ -70,6 +98,9 @@ impl ControlLease {
 
     /// Whether `client` may command joints right now.
     pub fn check(&mut self, client: ClientId, now: Instant) -> Result<(), LeaseError> {
+        if self.stop_latched {
+            return Err(LeaseError::StopLatched);
+        }
         match self.owner {
             Some((owner, expires)) if owner == client && now < expires => Ok(()),
             Some((owner, _)) if owner == client => Err(lapsed()),
@@ -198,6 +229,43 @@ mod tests {
         assert_eq!(lease.take_expired(late), Some(1));
         lease.start(2, late).unwrap();
         assert_eq!(lease.check(2, late), Ok(()));
+    }
+
+    #[test]
+    fn stop_without_a_lease_refuses_everyone_until_cleared() {
+        let mut lease = ControlLease::new(WINDOW);
+        let t0 = Instant::now();
+        assert!(!lease.stop_latched());
+        assert_eq!(lease.latch_stop(), None);
+        // Repeating it is fine.
+        assert_eq!(lease.latch_stop(), None);
+        assert!(lease.stop_latched());
+        for client in [1, 2] {
+            assert_eq!(lease.start(client, t0), Err(LeaseError::StopLatched));
+            assert_eq!(lease.check(client, t0), Err(LeaseError::StopLatched));
+            assert_eq!(lease.heartbeat(client, t0), Err(LeaseError::StopLatched));
+        }
+        lease.clear_stop();
+        lease.start(1, t0).unwrap();
+        assert_eq!(lease.check(1, t0), Ok(()));
+    }
+
+    #[test]
+    fn stop_ends_the_lease_and_clearing_does_not_restore_it() {
+        let mut lease = ControlLease::new(WINDOW);
+        let t0 = Instant::now();
+        lease.start(1, t0).unwrap();
+        assert_eq!(lease.latch_stop(), Some(1));
+        assert_eq!(lease.check(1, t0), Err(LeaseError::StopLatched));
+        // Stop already held the joints, so nothing else must.
+        assert_eq!(lease.take_expired(t0 + WINDOW), None);
+        assert!(!lease.disconnect(1));
+
+        lease.clear_stop();
+        assert!(!lease.stop_latched());
+        assert_eq!(lease.check(1, t0), Err(LeaseError::NoSession));
+        assert_eq!(lease.heartbeat(1, t0), Err(LeaseError::NoSession));
+        lease.start(2, t0).unwrap();
     }
 
     #[test]

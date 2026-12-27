@@ -9,6 +9,7 @@ mod filter;
 mod joints;
 mod logs;
 mod params;
+mod stop;
 mod topics;
 mod tree;
 
@@ -16,6 +17,7 @@ pub use filter::{FilterPrompt, FilterTarget, TextInput};
 pub use joints::{JointData, JointFocus};
 pub use logs::{LogEntry, LogLevel};
 pub(crate) use params::{node_fqn, node_label};
+pub use stop::{StopCommand, StopNotice};
 pub use topics::{TopicData, TopicSubscriptionState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +88,12 @@ pub struct AppState {
     pub connect_error: Option<String>,
     /// Set when connected; drives the transport-type indicator in the status bar.
     pub transport_type: Option<TransportType>,
+    /// Whether the agent's software stop is latched. `None` is unknown and must
+    /// never be shown as not latched.
+    pub stop_latched: Option<bool>,
+    pub stop_notice: Option<StopNotice>,
+    /// Ctrl-R was pressed; `y` clears the software stop.
+    pub stop_clear_confirming: bool,
     pub show_help: bool,
     /// Open `/` filter prompt for the active tab's list.
     pub filter_prompt: Option<FilterPrompt>,
@@ -130,6 +138,9 @@ pub struct AppState {
     pub joint_input_error: Option<String>,
     /// Outcome of the last joint or pose command.
     pub joint_status: Option<String>,
+    /// A software stop came after the pending command, which must not go out
+    /// any more if it is still queued.
+    pub joint_cancelled: bool,
     /// This connection holds the agent's joint-control lease.
     pub control_active: bool,
     pub pose_confirming: bool,
@@ -176,6 +187,9 @@ impl Default for AppState {
             connected: false,
             connect_error: None,
             transport_type: None,
+            stop_latched: None,
+            stop_notice: None,
+            stop_clear_confirming: false,
             show_help: false,
             filter_prompt: None,
             topics: HashMap::new(),
@@ -206,6 +220,7 @@ impl Default for AppState {
             joint_input: String::new(),
             joint_input_error: None,
             joint_status: None,
+            joint_cancelled: false,
             control_active: false,
             pose_confirming: false,
             param_node_selected: 0,
@@ -226,6 +241,7 @@ impl AppState {
     /// A publication acknowledgement is not evidence that a joint reached its target.
     pub fn handle_joint_command_response(&mut self, response: Response) {
         self.joint_pending = false;
+        self.joint_cancelled = false;
         match response {
             Response::Ok(_) => {
                 if let Some(status) = &mut self.joint_status {
@@ -328,8 +344,11 @@ impl AppState {
             } => self.handle_parameter_set(name, successful, reason),
             Response::Subscribed { topics } => self.handle_subscribed_topics(topics),
             Response::Unsubscribed { topics } => self.handle_unsubscribed_topics(topics),
-            // The client loop consumes these; nothing to show.
-            Response::Ok(_) | Response::ControlSession { .. } => {}
+            // The client loop and the stop connection consume these; nothing to show.
+            Response::Ok(_)
+            | Response::ControlSession { .. }
+            | Response::StopLatched { .. }
+            | Response::StopState { .. } => {}
             Response::TopicStats(stats) => self.handle_topic_stats(stats),
             Response::TopicEndpoints {
                 topic,

@@ -77,6 +77,43 @@ fn every_tab_and_help_tolerate_narrow_and_zero_sized_viewports() {
 }
 
 #[test]
+fn stop_state_is_on_every_tab_and_unknown_is_never_not_latched() {
+    use crate::state::StopNotice;
+
+    let mut state = AppState::default();
+    assert_eq!(state.stop_latched, None);
+    for (latched, expected) in [
+        (None, "unknown"),
+        (Some(true), "LATCHED"),
+        (Some(false), "not latched"),
+    ] {
+        state.stop_latched = latched;
+        for width in [30, 80] {
+            for tab in Tab::ALL {
+                state.active_tab = tab;
+                for help in [false, true] {
+                    state.show_help = help;
+                    let screen = text(&render(&state, width, 12));
+                    let line = screen.lines().nth(1).unwrap();
+                    assert!(line.contains(&format!("top: {expected} ")), "{screen}");
+                }
+            }
+        }
+    }
+
+    state.stop_latched = Some(true);
+    state.stop_notice = Some(StopNotice::Latched {
+        hold_published: false,
+        detail: "hold NOT published: joint state stale".into(),
+    });
+    let screen = text(&render(&state, 100, 12));
+    assert!(
+        screen.contains("Agent confirmed the latch; hold NOT published: joint state stale"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn all_five_tabs_fit_in_a_narrow_header() {
     let state = AppState {
         active_tab: Tab::Params,

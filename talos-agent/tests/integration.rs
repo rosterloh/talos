@@ -1720,6 +1720,271 @@ async fn uds_hold_is_published_for_a_joint_outside_its_limits() {
     feed.abort();
 }
 
+// ── Software stop ────────────────────────────────────────────────────────────
+
+/// Send `Stop`, require the latch, and return whether the hold went out and why.
+async fn send_stop(client: &mut UdsProtocolClient) -> (bool, String) {
+    match client.request(Request::Stop).await.unwrap() {
+        Response::StopLatched {
+            hold_published,
+            detail,
+        } => (hold_published, detail),
+        other => panic!("expected StopLatched, got {other:?}"),
+    }
+}
+
+async fn expect_stop_state(client: &mut UdsProtocolClient, request: Request, latched: bool) {
+    assert_eq!(
+        client.request(request).await.unwrap(),
+        Response::StopState { latched }
+    );
+}
+
+async fn next_message(
+    listener: &mut tokio::sync::mpsc::UnboundedReceiver<ros_env::sensor_msgs::msg::JointState>,
+) -> ros_env::sensor_msgs::msg::JointState {
+    tokio::time::timeout(HOLD_WINDOW, listener.recv())
+        .await
+        .expect("nothing published")
+        .unwrap()
+}
+
+/// Send `Stop` without a lease until its hold reaches the listener, then drain.
+async fn stop_until_delivered(
+    client: &mut UdsProtocolClient,
+    listener: &mut tokio::sync::mpsc::UnboundedReceiver<ros_env::sensor_msgs::msg::JointState>,
+) {
+    let deadline = std::time::Instant::now() + DISCOVERY_TIMEOUT;
+    while listener.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "hold never reached the listener"
+        );
+        let (published, detail) = send_stop(client).await;
+        assert!(published, "{detail}");
+        tokio::time::sleep(DDS_SLACK).await;
+    }
+    while let Ok(hold) = listener.try_recv() {
+        assert_eq!(hold.position, [0.1, 0.2]);
+    }
+}
+
+/// Acceptance for talos#95: `Stop` from a client without the lease publishes
+/// the hold and shuts the lease holder out until a new session.
+#[tokio::test]
+async fn uds_stop_from_a_second_client_holds_and_refuses_the_lease_holder() {
+    const CMD: &str = "/talos_stop_second_client_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_stop_second_client_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("stop.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    let mut other = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+    command_until_delivered(&mut owner, &mut listener).await;
+    expect_stop_state(&mut other, Request::GetStopState, false).await;
+
+    let (published, detail) = send_stop(&mut other).await;
+    assert!(published, "{detail}");
+    assert!(detail.contains("hold published for 2 joints"), "{detail}");
+    let hold = next_message(&mut listener).await;
+    assert_eq!(hold.name, ["joint_a", "joint_b"]);
+    assert_eq!(hold.position, [0.1, 0.2]);
+
+    let home = Request::ExecutePose {
+        name: "home".into(),
+    };
+    for request in [
+        set_joint("joint_a", 1.0),
+        home,
+        Request::ControlHeartbeat,
+        Request::StartControlSession,
+    ] {
+        expect_error(&mut owner, request.clone(), "software stop is latched").await;
+        expect_error(&mut other, request, "software stop is latched").await;
+    }
+
+    // A client that connects later sees it, and the sender may leave.
+    drop(other);
+    let mut late = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_stop_state(&mut late, Request::GetStopState, true).await;
+
+    // Repeating it holds again.
+    assert!(send_stop(&mut late).await.0);
+    assert_eq!(next_message(&mut listener).await.position, [0.1, 0.2]);
+
+    // Clearing moves nothing and gives nobody the lease back.
+    expect_stop_state(&mut late, Request::ClearStop, false).await;
+    expect_stop_state(&mut owner, Request::GetStopState, false).await;
+    expect_error(
+        &mut owner,
+        set_joint("joint_a", 1.0),
+        "no live control session",
+    )
+    .await;
+    // Longer than a lease window, so a surviving lease's hold would show up.
+    tokio::time::sleep(HOLD_WINDOW + HOLD_TICK + DDS_SLACK).await;
+    assert!(listener.try_recv().is_err(), "clearing published a command");
+
+    expect_session(&mut owner, Request::StartControlSession).await;
+    let reply = owner.request(set_joint("joint_a", 1.0)).await.unwrap();
+    assert!(matches!(reply, Response::Ok(_)), "{reply:?}");
+    feed.abort();
+}
+
+/// The lease holder commands as fast as it can while another client stops:
+/// nothing may follow the hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn uds_no_command_follows_the_stop_hold() {
+    const CMD: &str = "/talos_stop_race_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_stop_race_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("race.sock").to_string_lossy().into_owned();
+    let feed = spawn_control_agent(&path, CMD, jp).await;
+
+    let mut owner = UdsProtocolClient::connect(&path).await.unwrap();
+    let mut other = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_session(&mut owner, Request::StartControlSession).await;
+    command_until_delivered(&mut owner, &mut listener).await;
+
+    for round in 0..20 {
+        expect_session(&mut owner, Request::StartControlSession).await;
+        let flood = tokio::spawn(async move {
+            let mut sent = 0;
+            loop {
+                match owner.request(set_joint("joint_a", 1.0)).await.unwrap() {
+                    Response::Ok(_) => sent += 1,
+                    Response::Error(e) => {
+                        assert!(e.contains("software stop is latched"), "{e}");
+                        // Keep trying, to give a late command its chance.
+                        for _ in 0..20 {
+                            expect_error(&mut owner, set_joint("joint_a", 1.0), "latched").await;
+                        }
+                        return (owner, sent);
+                    }
+                    other => panic!("unexpected reply {other:?}"),
+                }
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(5 + round % 7)).await;
+        let (published, detail) = send_stop(&mut other).await;
+        assert!(published, "{detail}");
+        let sent;
+        (owner, sent) = flood.await.unwrap();
+        assert!(sent > 0, "the flood never got a command out");
+
+        while next_message(&mut listener).await.position != [0.1, 0.2] {}
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            listener.try_recv().is_err(),
+            "round {round}: a command followed the hold"
+        );
+        expect_stop_state(&mut other, Request::ClearStop, false).await;
+    }
+    feed.abort();
+}
+
+/// Stop latches whatever state the agent is in, but never holds positions it
+/// can't trust: an old pose would move the robot.
+#[tokio::test]
+async fn uds_stop_without_a_fresh_joint_state_latches_and_publishes_nothing() {
+    const CMD: &str = "/talos_stop_stale_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_stop_stale_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("nost.sock").to_string_lossy().into_owned();
+    let router = make_router();
+    let feed = spawn_control_agent_on(&router, &path, CMD, Arc::clone(&jp)).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    stop_until_delivered(&mut client, &mut listener).await;
+
+    feed.abort();
+    tokio::time::sleep(HOLD_WINDOW + Duration::from_millis(50)).await;
+    expect_stop_state(&mut client, Request::ClearStop, false).await;
+    let (published, detail) = send_stop(&mut client).await;
+    assert!(!published);
+    assert!(
+        detail.contains("hold NOT published: joint state stale"),
+        "{detail}"
+    );
+    expect_stop_state(&mut client, Request::GetStopState, true).await;
+
+    // An agent that never saw a joint state, on the same control topic.
+    let path = dir.path().join("none.sock").to_string_lossy().into_owned();
+    let config = control_config(&path, CMD);
+    let router = make_router();
+    let control = talos_agent::server::start_control(&config, &router, &jp).await;
+    tokio::spawn(talos_agent::server::run(
+        config,
+        router,
+        jp,
+        make_graph_handle(),
+        control,
+    ));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    for _ in 0..2 {
+        let (published, detail) = send_stop(&mut client).await;
+        assert!(!published);
+        assert!(
+            detail.contains("hold NOT published: no joint state received"),
+            "{detail}"
+        );
+        expect_stop_state(&mut client, Request::GetStopState, true).await;
+    }
+    expect_error(
+        &mut client,
+        Request::StartControlSession,
+        "software stop is latched",
+    )
+    .await;
+
+    tokio::time::sleep(DDS_SLACK).await;
+    assert!(listener.try_recv().is_err(), "held untrusted positions");
+}
+
+/// The joint limits refuse commands without a usable URDF or outside its range.
+/// None of that may block the hold of a stop.
+#[tokio::test]
+async fn uds_stop_hold_ignores_the_joint_limits() {
+    const CMD: &str = "/talos_stop_limits_test_cmd";
+    let (jp, mut listener) = spawn_command_listener("talos_stop_limits_test", CMD);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("slim.sock").to_string_lossy().into_owned();
+    let router = make_router();
+    let feed = spawn_control_agent_on(&router, &path, CMD, jp).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+
+    // No robot description yet, and no lease.
+    stop_until_delivered(&mut client, &mut listener).await;
+
+    // The feed's joint_b sits at 0.2, below this lower limit; then a broken URDF.
+    let shifted = CONTROL_URDF.replace(r#"lower="0""#, r#"lower="0.21""#);
+    for urdf in [shifted.as_str(), "<robot"] {
+        route_urdf(&router, urdf).await;
+        let (published, detail) = send_stop(&mut client).await;
+        assert!(published, "{detail}");
+        assert_eq!(next_message(&mut listener).await.position, [0.1, 0.2]);
+    }
+    feed.abort();
+}
+
+#[tokio::test]
+async fn uds_stop_without_control_configured_still_latches() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("nc.sock").to_string_lossy().into_owned();
+    spawn_uds_server(test_config_uds(&path)).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    assert_eq!(
+        send_stop(&mut client).await,
+        (
+            false,
+            "hold NOT published: control not configured".to_string()
+        )
+    );
+    expect_stop_state(&mut client, Request::GetStopState, true).await;
+}
+
 /// A peer that starts a TLS handshake and goes silent must not keep an
 /// authenticated client waiting.
 #[cfg(feature = "quic")]

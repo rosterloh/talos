@@ -1,6 +1,7 @@
 mod client;
 mod input;
 mod state;
+mod stop;
 mod ui;
 
 use std::io;
@@ -13,7 +14,7 @@ use ratatui::DefaultTerminal;
 use talos_common::protocol::messages::Request;
 use tokio::sync::mpsc;
 
-use state::AppState;
+use state::{AppState, StopCommand};
 
 /// Parse `--socket <path>`, `--remote <addr:port>` and `--client-config <path>` from argv.
 fn parse_args(args: &[String]) -> (Option<String>, Option<String>, Option<PathBuf>) {
@@ -97,12 +98,18 @@ fn main() -> io::Result<()> {
 
     // Spawn IPC client on tokio runtime
     let rt = tokio::runtime::Runtime::new().unwrap();
+    let (stop_tx, stop_rx) = mpsc::unbounded_channel::<StopCommand>();
+    rt.spawn(stop::run(
+        client_config.clone(),
+        Arc::clone(&state),
+        stop_rx,
+    ));
     let client_state = Arc::clone(&state);
     rt.spawn(async move {
         client::run(client_config, client_state, cmd_rx).await;
     });
 
-    let result = run_app(&mut terminal, &state, &cmd_tx);
+    let result = run_app(&mut terminal, &state, &cmd_tx, &stop_tx);
 
     ratatui::restore();
     result
@@ -112,6 +119,7 @@ fn run_app(
     terminal: &mut DefaultTerminal,
     state: &Arc<Mutex<AppState>>,
     cmd_tx: &mpsc::UnboundedSender<Request>,
+    stop_tx: &mpsc::UnboundedSender<StopCommand>,
 ) -> io::Result<()> {
     let tick_rate = Duration::from_millis(50); // ~20 FPS
 
@@ -129,8 +137,14 @@ fn run_app(
             }
 
             let mut s = state.lock().unwrap();
-            if input::handle_key_event(&mut s, cmd_tx, key) == input::AppAction::Quit {
-                return Ok(());
+            match input::handle_key_event(&mut s, cmd_tx, key) {
+                input::AppAction::Quit => return Ok(()),
+                input::AppAction::Stop(command) => {
+                    if stop_tx.send(command).is_err() {
+                        s.finish_stop_command(command, Err("stop connection ended".into()));
+                    }
+                }
+                input::AppAction::Continue => {}
             }
         }
     }

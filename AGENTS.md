@@ -68,10 +68,10 @@ talos-tui ──► talos-common ◄── talos-agent ──► rclrs / ROS 2
 - `bridge.rs` — rclrs node that subscribes to ROS 2 topics, converts messages to `DynValue`, sends through an mpsc channel to the router (lock-free callback path)
 - `router.rs` — `TopicRouter` manages per-client subscription sets and routes `TopicData` to subscribed clients only
 - `limits.rs` — `CommandLimits`, the URDF position limits every joint command and pose must pass; kept current by the router
-- `lease.rs` — `ControlLease`, the heartbeat lease one client must hold to command joints; `server/control.rs` publishes the hold when it lapses or its owner disconnects
+- `lease.rs` — `ControlLease`, the heartbeat lease one client must hold to command joints, and the software-stop latch that overrides it; `server/control.rs` publishes the hold when it lapses or its owner disconnects
 - `server.rs` — UDS and QUIC accept loops, per-client handler tasks, request dispatch
 
-**talos-tui** — Developer workstation terminal UI (ratatui). Auto-reconnects, subscribes to all topics, tabs for Topics/Nodes/Log/Joints.
+**talos-tui** — Developer workstation terminal UI (ratatui). Auto-reconnects, subscribes to all topics, tabs for Topics/Nodes/Log/Joints. `stop.rs` keeps a second connection for the software stop.
 
 **talos-cli** — Developer workstation CLI. Subcommands: `list-topics`, `list-nodes`, `echo <topic>`.
 

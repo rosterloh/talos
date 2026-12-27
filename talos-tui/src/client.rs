@@ -12,6 +12,7 @@ use tracing::{info, warn};
 use crate::state::{AppState, TransportType};
 
 /// Which transport to use for this session.
+#[derive(Clone)]
 pub enum ClientConfig {
     Uds {
         socket_path: String,
@@ -334,6 +335,15 @@ async fn connect_and_run<C: ProtocolClient>(
                                     other,
                                     Request::GetLoggerLevel { .. } | Request::SetLoggerLevel { .. }
                                 );
+                                if joint_command {
+                                    let mut s = state.lock().unwrap();
+                                    if s.joint_cancelled {
+                                        s.handle_joint_command_response(Response::Error(
+                                            "not sent: cancelled by the software stop".into(),
+                                        ));
+                                        continue;
+                                    }
+                                }
                                 if joint_command && heartbeat.is_none() {
                                     match client
                                         .request(Request::StartControlSession)
@@ -783,6 +793,36 @@ mod tests {
         assert_eq!(
             s.joint_status.as_deref(),
             Some("error: control refused: joint control is held by another client")
+        );
+    }
+
+    #[tokio::test]
+    async fn joint_command_queued_before_a_stop_is_never_sent() {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        cmd_tx.send(set_joint()).unwrap();
+        drop(cmd_tx);
+        {
+            let mut s = state.lock().unwrap();
+            s.joint_pending = true;
+            s.begin_stop_command(crate::state::StopCommand::Stop);
+            // Cleared again before the queue got to the command.
+            s.set_stop_latched(Some(false));
+        }
+        let client = FakeClient::new(sample_topics());
+
+        connect_and_run(client.clone(), &state, &mut cmd_rx)
+            .await
+            .unwrap();
+
+        let calls = client.request_calls();
+        assert!(!calls.contains(&Request::StartControlSession));
+        assert!(!calls.contains(&set_joint()));
+        let s = state.lock().unwrap();
+        assert!(!s.joint_pending && !s.joint_cancelled);
+        assert_eq!(
+            s.joint_status.as_deref(),
+            Some("error: not sent: cancelled by the software stop")
         );
     }
 

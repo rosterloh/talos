@@ -8,7 +8,7 @@ QUIC connections are authenticated with mutual TLS and pinned certificates; see
 - Should clients have different permissions? Every allowed client can both
   observe and change the robot. Read-only requests (`Subscribe`,
   `GetParameters`) could be split from mutating ones (`SetJointPosition`,
-  `ExecutePose`, `SetParameter`, `SetLoggerLevel`).
+  `ExecutePose`, `SetParameter`, `SetLoggerLevel`, `ClearStop`).
 - Should `allowed_clients` be reloadable? Revoking a client needs an agent
   restart today.
 

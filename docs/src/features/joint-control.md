@@ -56,7 +56,8 @@ clamps its own input first, so a TUI user normally sees a clamp, not an error.)
   logs a warning and refuses every command until a valid one arrives; it does
   not fall back to the old limits.
 
-The hold that ends a [control session](#control-session) is not checked. It
+The hold that ends a [control session](#control-session) or follows a
+[software stop](#software-stop) is not checked. It
 repeats measured positions, and a joint can sit slightly outside its limits.
 Blocking the hold would leave the controller chasing the last command.
 
@@ -97,6 +98,46 @@ not that the robot stopped. If the agent itself dies, no hold is published, so
 crash safety still needs a command timeout in the downstream controller and a
 hardware e-stop. Any client in `allowed_clients` can take an idle lease. With
 `insecure = true`, any host that reaches the QUIC port can.
+
+## Software Stop
+
+Any connected client can send `Stop`, with or without the control session. The
+agent then:
+
+1. latches the stop and ends any control session;
+2. publishes the hold described above, also when there was no session;
+3. refuses `SetJointPosition`, `ExecutePose`, `ControlHeartbeat` and
+   `StartControlSession` from every client until `ClearStop`.
+
+The latch takes effect before the hold is published, so no command from the old
+session can follow the hold.
+
+The reply is `StopLatched { hold_published, detail }`. It says what the agent
+did, not that the robot stopped. The agent latches even if it can't publish the
+hold, and `detail` says why: `[control]` is not configured, no joint state has
+arrived, or the latest one is older than `heartbeat_window_ms`. It never holds
+old positions, because that could move the robot back to them. Sending `Stop`
+again publishes the hold again, so it retries one that failed.
+
+`ClearStop` publishes nothing and gives nobody their session back: a client has
+to start a new one. For now any client may send it. The stop belongs to the
+agent, not to the client that sent it, so it outlasts that client's connection.
+
+Clients read the state with `GetStopState`. The [TUI](../usage/tui.md#software-stop)
+shows it on every tab, and the [CLI](../usage/cli.md#software-stop) has `stop`
+and `clear-stop`.
+
+### Limits Of The Software Stop
+
+**The software stop is not an e-stop.** The robot still needs a hardware e-stop.
+
+- It does nothing if the agent, the network or the computer is down.
+- It only affects joint commands sent through Talos. Other ROS 2 nodes can still
+  move the robot, also on the same control topic, and are not told about it.
+- It works by publishing a hold. Whether the robot stops depends on the
+  downstream controller. Check for measured motion, not for the reply.
+- **Restarting the agent clears it.** The latch is only kept in memory.
+- It does not block other requests, such as `SetParameter`.
 
 ## Pose Presets
 

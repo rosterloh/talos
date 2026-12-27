@@ -61,6 +61,13 @@ pub enum Request {
         logger: String,
         level: u32,
     },
+    /// Latch the software stop: end any control lease, hold the joints and
+    /// refuse joint commands until `ClearStop`. Needs no lease. Not an e-stop.
+    Stop,
+    /// Clear the software stop. Causes no motion and restores no lease.
+    ClearStop,
+    /// Whether the software stop is latched.
+    GetStopState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,5 +126,16 @@ pub enum Response {
         logger: String,
         successful: bool,
         reason: String,
+    },
+    /// Reply to `Stop`: joint commands are now refused. This says what the agent
+    /// did, not that the robot stopped.
+    StopLatched {
+        hold_published: bool,
+        /// The hold's outcome, or why it was not published.
+        detail: String,
+    },
+    /// Reply to `ClearStop` and `GetStopState`.
+    StopState {
+        latched: bool,
     },
 }
