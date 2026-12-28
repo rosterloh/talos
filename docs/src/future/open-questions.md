@@ -5,12 +5,11 @@
 QUIC connections are authenticated with mutual TLS and pinned certificates; see
 [QUIC Config](../configuration/agent-config.md#quic-config). Still open:
 
-- Should clients have different permissions? Every allowed client can both
-  observe and change the robot. Read-only requests (`Subscribe`,
-  `GetParameters`) could be split from mutating ones (`SetJointPosition`,
-  `ExecutePose`, `SetParameter`, `SetLoggerLevel`, `ClearStop`).
-- Should `allowed_clients` be reloadable? Revoking a client needs an agent
-  restart today.
+- Are two [client roles](../configuration/agent-config.md#client-roles) enough?
+  There are no per-topic permissions: an `observe` client can read every topic
+  and parameter.
+- Should `allowed_clients` and `observe_clients` be reloadable? Revoking a client
+  or changing its role needs an agent restart today.
 
 ## Dynamic Message Support
 

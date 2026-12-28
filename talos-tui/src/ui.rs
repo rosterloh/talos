@@ -50,6 +50,11 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             .transport_type
             .map(|t| format!(" · {t:?}"))
             .unwrap_or_default();
+        let role = if state.observe_only {
+            " · observe-only"
+        } else {
+            ""
+        };
         // First on the line, so a narrow terminal cuts off the rest instead.
         let (stop, stop_style) = match state.stop_latched {
             Some(true) => ("LATCHED", style::ERROR.add_modifier(Modifier::REVERSED)),
@@ -66,7 +71,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 Span::styled(format!(" {label}: {stop} "), stop_style),
                 Span::styled(
                     format!(
-                        "· Talos · {connection}{transport} · {}",
+                        "· Talos · {connection}{transport}{role} · {}",
                         state.active_tab.label()
                     ),
                     if state.connected {
@@ -273,9 +278,15 @@ fn draw_status_bar(f: &mut Frame, state: &AppState, area: Rect) {
             Tab::Params => "↑↓ parameter · e edit · / filter",
         }
     };
+    let mut hints = hints.to_string();
+    if state.observe_only {
+        for action in [" · L change", " · x execute", " · e target", " · e edit"] {
+            hints = hints.replace(action, "");
+        }
+    }
     let text = if area.width < 50 {
         if state.editing_param || state.editing_joint || state.pose_confirming {
-            hints.to_string()
+            hints
         } else if state.active_tab == Tab::Log {
             "^S stop · ? help · Space live · q quit".to_string()
         } else {

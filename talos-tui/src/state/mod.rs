@@ -88,6 +88,8 @@ pub struct AppState {
     pub connect_error: Option<String>,
     /// Set when connected; drives the transport-type indicator in the status bar.
     pub transport_type: Option<TransportType>,
+    /// The agent only lets this client observe. As of the last connection.
+    pub observe_only: bool,
     /// Whether the agent's software stop is latched. `None` is unknown and must
     /// never be shown as not latched.
     pub stop_latched: Option<bool>,
@@ -187,6 +189,7 @@ impl Default for AppState {
             connected: false,
             connect_error: None,
             transport_type: None,
+            observe_only: false,
             stop_latched: None,
             stop_notice: None,
             stop_clear_confirming: false,
@@ -348,7 +351,8 @@ impl AppState {
             Response::Ok(_)
             | Response::ControlSession { .. }
             | Response::StopLatched { .. }
-            | Response::StopState { .. } => {}
+            | Response::StopState { .. }
+            | Response::Role(_) => {}
             Response::TopicStats(stats) => self.handle_topic_stats(stats),
             Response::TopicEndpoints {
                 topic,

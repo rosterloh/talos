@@ -96,13 +96,14 @@ large step, so speed and effort limits stay with the downstream controller.
 The control session is a software deadman only. A hold proves the agent published a command,
 not that the robot stopped. If the agent itself dies, no hold is published, so
 crash safety still needs a command timeout in the downstream controller and a
-hardware e-stop. Any client in `allowed_clients` can take an idle lease. With
-`insecure = true`, any host that reaches the QUIC port can.
+hardware e-stop. Any client with the
+[`control` role](../configuration/agent-config.md#client-roles) can take an idle
+lease. With `insecure = true`, any host that reaches the QUIC port can.
 
 ## Software Stop
 
-Any connected client can send `Stop`, with or without the control session. The
-agent then:
+Any connected client can send `Stop`, with either role and with or without the
+control session. The agent then:
 
 1. latches the stop and ends any control session;
 2. publishes the hold described above, also when there was no session;
@@ -120,8 +121,10 @@ old positions, because that could move the robot back to them. Sending `Stop`
 again publishes the hold again, so it retries one that failed.
 
 `ClearStop` publishes nothing and gives nobody their session back: a client has
-to start a new one. For now any client may send it. The stop belongs to the
-agent, not to the client that sent it, so it outlasts that client's connection.
+to start a new one. It makes motion possible again, so it needs the
+[`control` role](../configuration/agent-config.md#client-roles). The stop belongs
+to the agent, not to the client that sent it, so it outlasts that client's
+connection.
 
 Clients read the state with `GetStopState`. The [TUI](../usage/tui.md#software-stop)
 shows it on every tab, and the [CLI](../usage/cli.md#software-stop) has `stop`

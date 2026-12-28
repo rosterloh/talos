@@ -9,6 +9,7 @@ use talos_common::protocol::codec::{BincodeCodec, MAX_FRAME_SIZE};
 use talos_common::protocol::hello::agent_handshake;
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::protocol::types::{StreamHeader, TopicFrame, TopicSub};
+use talos_common::transport::quic::client_role;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio_util::codec::{FramedRead, FramedWrite};
@@ -16,7 +17,7 @@ use tracing::{error, info, warn};
 
 use super::RouterHandle;
 use super::control::{ControlHandle, end_session};
-use super::requests::handle_control_request;
+use super::requests::{Client, handle_control_request, refusal};
 use crate::{GraphHandle, JointPublisher};
 
 pub async fn run_quic(
@@ -70,6 +71,19 @@ pub async fn handle_quic_client(
     graph_handle: GraphHandle,
     control: ControlHandle,
 ) {
+    let Some(role) = config
+        .transport
+        .quic
+        .as_ref()
+        .and_then(|quic| client_role(&connection, quic))
+    else {
+        warn!(
+            "rejecting QUIC client from {}: it has no role",
+            connection.remote_address()
+        );
+        connection.close(0u32.into(), b"this client has no role");
+        return;
+    };
     // Client opens the first bidirectional stream for control messages.
     let (mut send, mut recv) = match connection.accept_bi().await {
         Ok(s) => s,
@@ -86,6 +100,11 @@ pub async fn handle_quic_client(
         return;
     }
     let (client_id, mut data_rx) = router.lock().await.register();
+    let client = Client {
+        id: client_id,
+        role,
+    };
+    info!(client = client_id, ?role, "QUIC client session started");
 
     let mut control_tx = FramedWrite::new(send, BincodeCodec::<Response>::new());
     let mut control_rx = FramedRead::new(recv, BincodeCodec::<Request>::new());
@@ -98,6 +117,13 @@ pub async fn handle_quic_client(
     loop {
         tokio::select! {
             req = control_rx.next() => {
+                // Here, because subscriptions don't go through handle_control_request.
+                if let Some(Ok(request)) = &req
+                    && let Some(refused) = refusal(request, client)
+                {
+                    let _ = control_tx.send(refused).await;
+                    continue;
+                }
                 match req {
                     Some(Ok(Request::Subscribe { topics })) => {
                         let topic_subs: Vec<TopicSub> = topics.iter()
@@ -144,7 +170,7 @@ pub async fn handle_quic_client(
                     }
                     Some(Ok(other)) => {
                         let response =
-                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router, &control, client_id).await;
+                            handle_control_request(&other, &config, &joint_publisher, &graph_handle, &router, &control, client).await;
                         let _ = control_tx.send(response).await;
                     }
                     Some(Err(e)) => {

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::params::{ParamInfo, ParamValue};
 use super::types::{
-    DynValue, EndpointInfo, NodeInfo, PoseInfo, Timestamp, TopicInfo, TopicStats, TopicSub,
+    DynValue, EndpointInfo, NodeInfo, PoseInfo, Role, Timestamp, TopicInfo, TopicStats, TopicSub,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +68,38 @@ pub enum Request {
     ClearStop,
     /// Whether the software stop is latched.
     GetStopState,
+    /// This connection's role. The agent refuses requests above it.
+    GetRole,
+}
+
+impl Request {
+    /// The role a client needs to send this. Keep the match free of wildcards,
+    /// so that a new request doesn't compile until it has a role.
+    pub fn required_role(&self) -> Role {
+        match self {
+            Self::ListTopics
+            | Self::ListNodes
+            | Self::ListPoses
+            | Self::Subscribe { .. }
+            | Self::Unsubscribe { .. }
+            | Self::ListParameters { .. }
+            | Self::GetParameters { .. }
+            | Self::GetTopicStats
+            | Self::GetTopicEndpoints { .. }
+            | Self::GetLoggerLevel { .. }
+            | Self::GetStopState
+            | Self::GetRole
+            // Stopping is open to every client; making motion possible again isn't.
+            | Self::Stop => Role::Observe,
+            Self::StartControlSession
+            | Self::ControlHeartbeat
+            | Self::SetJointPosition { .. }
+            | Self::ExecutePose { .. }
+            | Self::SetParameter { .. }
+            | Self::SetLoggerLevel { .. }
+            | Self::ClearStop => Role::Control,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,4 +170,6 @@ pub enum Response {
     StopState {
         latched: bool,
     },
+    /// Reply to `GetRole`.
+    Role(Role),
 }

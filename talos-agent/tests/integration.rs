@@ -43,6 +43,7 @@ fn quic_credentials() -> (
         cert_path: Some(agent.join("cert.pem").display().to_string()),
         key_path: Some(agent.join("key.pem").display().to_string()),
         allowed_clients: vec![client_fingerprint],
+        observe_clients: vec![],
         insecure: false,
     };
     let settings = talos_common::config::QuicClientSettings {
@@ -2028,4 +2029,280 @@ async fn quic_stalled_handshake_does_not_block_other_clients() {
     assert!(!stalled.is_finished());
     stalled.abort();
     server.abort();
+}
+
+// ── Client roles ─────────────────────────────────────────────────────────────
+
+/// Every request, and whether it changes something. `Stop` is left out: it is
+/// open to both roles but changes what the others answer.
+#[cfg(feature = "quic")]
+fn every_request_but_stop() -> Vec<(Request, bool)> {
+    let node = || "/some_node".to_string();
+    vec![
+        (Request::ListTopics, false),
+        (Request::ListNodes, false),
+        (Request::ListPoses, false),
+        (
+            Request::Subscribe {
+                topics: vec!["/odom".into()],
+            },
+            false,
+        ),
+        (
+            Request::Unsubscribe {
+                topics: vec!["/odom".into()],
+            },
+            false,
+        ),
+        (Request::ListParameters { node: node() }, false),
+        (
+            Request::GetParameters {
+                node: node(),
+                names: vec![],
+            },
+            false,
+        ),
+        (Request::GetTopicStats, false),
+        (
+            Request::GetTopicEndpoints {
+                topic: "/odom".into(),
+            },
+            false,
+        ),
+        (
+            Request::GetLoggerLevel {
+                node: node(),
+                logger: String::new(),
+            },
+            false,
+        ),
+        (Request::GetStopState, false),
+        (Request::GetRole, false),
+        (Request::StartControlSession, true),
+        (Request::ControlHeartbeat, true),
+        (set_joint("joint_a", 1.0), true),
+        (
+            Request::ExecutePose {
+                name: "home".into(),
+            },
+            true,
+        ),
+        (
+            Request::SetParameter {
+                node: node(),
+                name: "rate".into(),
+                value: ParamValue::Integer(10),
+            },
+            true,
+        ),
+        (
+            Request::SetLoggerLevel {
+                node: node(),
+                logger: String::new(),
+                level: 10,
+            },
+            true,
+        ),
+        (Request::ClearStop, true),
+    ]
+}
+
+#[cfg(feature = "quic")]
+fn observe_refusal() -> Response {
+    Response::Error("refused: this client may only observe".into())
+}
+
+/// Run an agent with control on `quic`, as the binary does, and return its address.
+#[cfg(feature = "quic")]
+async fn spawn_quic_control_agent(
+    mut quic: talos_common::config::QuicTransportConfig,
+) -> (String, RouterHandle) {
+    let addr = {
+        let probe = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().to_string()
+    };
+    quic.bind_addr = addr.clone();
+    let mut config = (*control_config("unused", "/unused_cmd")).clone();
+    config.transport.quic = Some(quic);
+    // No test here lets a lease lapse, so a slow machine mustn't either.
+    config.control.as_mut().unwrap().heartbeat_window_ms = 60_000;
+    let config = Arc::new(config);
+    let router = make_router();
+    let jp = make_joint_publisher();
+    let control = talos_agent::server::start_control(&config, &router, &jp).await;
+    route_urdf(&router, CONTROL_URDF).await;
+    router.lock().await.route(&Response::TopicData {
+        topic: "/joint_states".into(),
+        type_name: "sensor_msgs/msg/JointState".into(),
+        stamp: Timestamp { sec: 1, nanosec: 0 },
+        data: joint_state(&[("joint_a", 0.1), ("joint_b", 0.2)]),
+    });
+    let served = Arc::clone(&router);
+    tokio::spawn(async move {
+        talos_agent::server::run_quic(config, served, jp, make_graph_handle(), control)
+            .await
+            .unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    (addr, router)
+}
+
+/// Acceptance for talos#96.
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_observe_client_is_refused_every_mutating_request_but_can_watch_and_stop() {
+    use talos_common::protocol::types::Role;
+    use talos_common::session::QuicProtocolClient;
+
+    let (certs, mut quic, control_settings) = quic_credentials();
+    let dir = certs.path().join("observer");
+    quic.observe_clients = vec![talos_common::transport::certs::write_self_signed(&dir).unwrap()];
+    let observe_settings = talos_common::config::QuicClientSettings {
+        cert_path: Some(dir.join("cert.pem")),
+        key_path: Some(dir.join("key.pem")),
+        ..control_settings.clone()
+    };
+    let (addr, router) = spawn_quic_control_agent(quic).await;
+    let mut observer = QuicProtocolClient::connect(&addr, &observe_settings)
+        .await
+        .unwrap();
+    let mut controller = QuicProtocolClient::connect(&addr, &control_settings)
+        .await
+        .unwrap();
+    for (client, role) in [
+        (&mut observer, Role::Observe),
+        (&mut controller, Role::Control),
+    ] {
+        let reply = client.request(Request::GetRole).await.unwrap();
+        assert_eq!(reply, Response::Role(role));
+    }
+
+    for (request, mutating) in every_request_but_stop() {
+        let reply = observer.request(request.clone()).await.unwrap();
+        assert_eq!(
+            reply == observe_refusal(),
+            mutating,
+            "{request:?}: {reply:?}"
+        );
+    }
+
+    // Its session request left the lease free, and it can't touch a live one.
+    let session = Response::ControlSession { window_ms: 60_000 };
+    let reply = controller.request(Request::StartControlSession).await;
+    assert_eq!(reply.unwrap(), session);
+    for (request, _) in every_request_but_stop().into_iter().filter(|(_, m)| *m) {
+        assert_eq!(observer.request(request).await.unwrap(), observe_refusal());
+    }
+    let reply = controller.request(Request::ControlHeartbeat).await;
+    assert_eq!(reply.unwrap(), session);
+
+    let subscribed = observer.subscribe(&["/odom".into()]).await.unwrap();
+    assert_eq!(subscribed.len(), 1);
+    inject(&router, "/odom");
+    let (topic, _) = tokio::time::timeout(Duration::from_secs(5), observer.recv_data())
+        .await
+        .expect("no data for the observer")
+        .unwrap();
+    assert_eq!(topic, "/odom");
+
+    // Stopping is open to it, clearing is not.
+    let reply = observer.request(Request::Stop).await.unwrap();
+    assert!(matches!(reply, Response::StopLatched { .. }), "{reply:?}");
+    let reply = observer.request(Request::ClearStop).await.unwrap();
+    assert_eq!(reply, observe_refusal());
+    for (request, latched) in [(Request::GetStopState, true), (Request::ClearStop, false)] {
+        let reply = controller.request(request).await.unwrap();
+        assert_eq!(reply, Response::StopState { latched });
+    }
+}
+
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_config_with_only_allowed_clients_keeps_full_access() {
+    use talos_common::protocol::types::Role;
+    use talos_common::session::QuicProtocolClient;
+
+    let (certs, quic, settings) = quic_credentials();
+    // A file as written before `observe_clients` existed.
+    let path = certs.path().join("talos-agent.toml");
+    std::fs::write(
+        &path,
+        format!(
+            "[transport.quic]\nbind_addr = \"127.0.0.1:0\"\ncert_path = {:?}\n\
+             key_path = {:?}\nallowed_clients = [\"{}\"]\n",
+            quic.cert_path.unwrap(),
+            quic.key_path.unwrap(),
+            quic.allowed_clients[0]
+        ),
+    )
+    .unwrap();
+    let quic = AgentConfig::load(&path).unwrap().transport.quic.unwrap();
+    let (addr, _router) = spawn_quic_control_agent(quic).await;
+    let mut client = QuicProtocolClient::connect(&addr, &settings).await.unwrap();
+
+    let reply = client.request(Request::GetRole).await.unwrap();
+    assert_eq!(reply, Response::Role(Role::Control));
+    for (request, _) in every_request_but_stop() {
+        let reply = client.request(request.clone()).await.unwrap();
+        assert_ne!(reply, observe_refusal(), "{request:?}");
+        if matches!(request, Request::SetJointPosition { .. }) {
+            // Past the role, lease and limits; only the publisher is absent.
+            assert_eq!(reply, Response::Error("joint publisher not ready".into()));
+        }
+    }
+}
+
+/// The handler looks the certificate up itself, so a client that some other
+/// check let in still gets nothing without a role.
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_client_without_a_role_is_not_served() {
+    use talos_common::session::QuicProtocolClient;
+    use talos_common::transport::quic::QuicTransport;
+
+    let (_certs, quic, settings) = quic_credentials();
+    let endpoint = QuicTransport::bind(&quic).await.unwrap();
+    let addr = endpoint.local_addr().unwrap().to_string();
+    let mut config = (*test_config_uds("unused")).clone();
+    config.transport.quic = Some(talos_common::config::QuicTransportConfig {
+        allowed_clients: vec![],
+        ..quic
+    });
+    tokio::spawn(async move {
+        let connection = endpoint.accept().await.unwrap().await.unwrap();
+        talos_agent::server::handle_quic_client(
+            connection,
+            Arc::new(config),
+            make_router(),
+            make_joint_publisher(),
+            make_graph_handle(),
+            make_control(),
+        )
+        .await;
+        endpoint.wait_idle().await;
+    });
+    let connected = tokio::time::timeout(
+        Duration::from_secs(5),
+        QuicProtocolClient::connect(&addr, &settings),
+    )
+    .await
+    .expect("neither served nor refused");
+    assert!(connected.is_err());
+}
+
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn uds_client_has_the_control_role() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("role.sock").to_string_lossy().into_owned();
+    spawn_uds_server(test_config_uds(&path)).await;
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    assert_eq!(
+        client.request(Request::GetRole).await.unwrap(),
+        Response::Role(talos_common::protocol::types::Role::Control)
+    );
+    for (request, _) in every_request_but_stop() {
+        let reply = client.request(request.clone()).await.unwrap();
+        assert_ne!(reply, observe_refusal(), "{request:?}");
+    }
 }

@@ -127,7 +127,9 @@ talos-cli clear-stop
 control session: the agent publishes a hold and refuses joint commands until
 `clear-stop`. It prints what the agent did and exits non-zero if the agent did
 not confirm the latch, or latched but could not publish the hold. The message
-says which. `clear-stop` causes no motion and restores no control session.
+says which. `clear-stop` causes no motion and restores no control session. It
+needs the [`control` role](../configuration/agent-config.md#client-roles); `stop`
+does not.
 
 This is **not an e-stop**: it does nothing if the agent, the network or the
 computer is down, and only affects joint commands sent through Talos. See

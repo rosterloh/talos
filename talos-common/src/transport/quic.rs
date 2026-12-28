@@ -12,6 +12,7 @@ use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 
 use crate::config::{CertFingerprint, QuicClientSettings, QuicTransportConfig};
 use crate::error::Error;
+use crate::protocol::types::Role;
 
 use super::certs;
 
@@ -28,7 +29,8 @@ fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
 impl QuicTransport {
     /// Bind a QUIC server endpoint at the address specified in `config`.
     ///
-    /// Only clients whose certificate is in `allowed_clients` can connect. With
+    /// Only clients whose certificate is in `allowed_clients` or
+    /// `observe_clients` can connect; [`client_role`] tells them apart. With
     /// `insecure` any client can, and a missing `cert_path` is replaced by a
     /// self-signed certificate generated in memory.
     pub async fn bind(config: &QuicTransportConfig) -> Result<Endpoint, Error> {
@@ -48,7 +50,8 @@ impl QuicTransport {
         let rustls_server = if config.insecure {
             builder.with_no_client_auth()
         } else {
-            let trusted = Trusted::Pinned(config.allowed_clients.clone());
+            let clients = [&config.allowed_clients[..], &config.observe_clients].concat();
+            let trusted = Trusted::Pinned(clients);
             builder.with_client_cert_verifier(FingerprintVerifier::new(trusted))
         }
         .with_single_cert(cert_chain, key)
@@ -125,6 +128,19 @@ impl QuicTransport {
             .await
             .map_err(|e| Error::Config(format!("QUIC connection error: {e}")))
     }
+}
+
+/// The role `config` gives the client on `connection`, by the certificate it
+/// proved to own. `None` means no role, so nothing may be served.
+pub fn client_role(connection: &quinn::Connection, config: &QuicTransportConfig) -> Option<Role> {
+    if config.insecure {
+        return Some(Role::Control);
+    }
+    let chain = connection
+        .peer_identity()?
+        .downcast::<Vec<CertificateDer<'static>>>()
+        .ok()?;
+    config.role_of(&certs::fingerprint(chain.first()?))
 }
 
 /// The agent's reason, if it closed `connection` over our certificate.
@@ -232,7 +248,10 @@ impl ClientCertVerifier for FingerprintVerifier {
         _intermediates: &[CertificateDer<'_>],
         _now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
-        self.check(end_entity, "client certificate is not in allowed_clients")?;
+        self.check(
+            end_entity,
+            "client certificate is not in allowed_clients or observe_clients",
+        )?;
         Ok(ClientCertVerified::assertion())
     }
 

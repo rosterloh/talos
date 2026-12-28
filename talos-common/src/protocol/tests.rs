@@ -4,7 +4,7 @@ use super::types::{
     Durability, EndpointInfo, History, QosInfo, Reliability, logger_level_name, parse_logger_level,
 };
 use super::types::{
-    DynValue, JointInfo, JointLimits, JointType, NodeInfo, PoseInfo, StreamHeader, Timestamp,
+    DynValue, JointInfo, JointLimits, JointType, NodeInfo, PoseInfo, Role, StreamHeader, Timestamp,
     TopicFrame, TopicInfo, TopicStats, TopicSub,
 };
 
@@ -52,6 +52,13 @@ fn stop_messages() {
         detail: "hold NOT published: joint state stale".into(),
     });
     round_trip_response(&Response::StopState { latched: true });
+}
+
+#[test]
+fn role_messages() {
+    round_trip_request(&Request::GetRole);
+    round_trip_response(&Response::Role(Role::Observe));
+    round_trip_response(&Response::Role(Role::Control));
 }
 
 #[test]

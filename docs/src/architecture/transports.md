@@ -41,7 +41,7 @@ and avoids mixing all topic data into one stream.
 ## Security Posture
 
 QUIC uses mutual TLS. The agent requires a client certificate and checks its
-fingerprint against `allowed_clients`. The client checks the agent's certificate
+fingerprint against `allowed_clients` and `observe_clients`. The client checks the agent's certificate
 against pinned fingerprints. Both sides verify the handshake
 signature, which proves that the peer holds the certificate's private key.
 Without credentials, the agent does not start and the client does not connect,
@@ -51,10 +51,13 @@ In TLS 1.3 the client finishes its handshake before the agent has checked the
 client certificate, so a refused client sees the connection close during the
 `Hello` exchange.
 
-Every allowed client has full access, including joint control and parameters.
+The list also gives the client its
+[role](../configuration/agent-config.md#client-roles), which the agent checks on
+every request before it runs.
 See [QUIC Config](../configuration/agent-config.md#quic-config) for setup.
 
-UDS has no authentication of its own; access is governed by the socket file.
+UDS has no authentication of its own; access is governed by the socket file, and
+every client has the `control` role.
 
 ## Choosing A Transport
 

@@ -114,6 +114,27 @@ fn stop_state_is_on_every_tab_and_unknown_is_never_not_latched() {
 }
 
 #[test]
+fn observe_only_is_in_the_header_and_drops_control_hints() {
+    let mut state = AppState {
+        active_pane: Pane::Right,
+        ..Default::default()
+    };
+    for (tab, hint) in [
+        (Tab::Nodes, "L change"),
+        (Tab::Joints, "e target"),
+        (Tab::Params, "e edit"),
+    ] {
+        state.active_tab = tab;
+        for observe_only in [false, true] {
+            state.observe_only = observe_only;
+            let screen = text(&render(&state, 120, 12));
+            assert_eq!(screen.contains("observe-only"), observe_only, "{screen}");
+            assert_eq!(screen.contains(hint), !observe_only, "{screen}");
+        }
+    }
+}
+
+#[test]
 fn all_five_tabs_fit_in_a_narrow_header() {
     let state = AppState {
         active_tab: Tab::Params,

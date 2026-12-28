@@ -53,6 +53,12 @@ Clients send `Request` values:
 - `Stop` (any client, no control session needed)
 - `ClearStop`
 - `GetStopState`
+- `GetRole`
+
+Each request needs a [role](../configuration/agent-config.md#client-roles), given
+by `Request::required_role`. The agent answers a request above the client's role
+with `Error` and does not run it. `GetRole` tells a client its own role, which
+can't change during a connection.
 
 ## Responses
 
@@ -76,6 +82,7 @@ The agent replies with `Response` values:
 - `LoggerLevelSet { node, logger, successful, reason }`
 - `StopLatched { hold_published, detail }`, the reply to `Stop`
 - `StopState { latched }`, the reply to `ClearStop` and `GetStopState`
+- `Role` (`Observe` or `Control`), the reply to `GetRole`
 
 The agent does not push the stop state; clients poll `GetStopState`. See
 [Software Stop](../features/joint-control.md#software-stop).
