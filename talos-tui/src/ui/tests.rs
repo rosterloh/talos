@@ -135,6 +135,52 @@ fn observe_only_is_in_the_header_and_drops_control_hints() {
 }
 
 #[test]
+fn observe_only_param_edit_refusal_is_visible_in_a_narrow_terminal() {
+    let mut state = AppState {
+        observe_only: true,
+        active_tab: Tab::Params,
+        ..Default::default()
+    };
+    press(&mut state, KeyCode::Char('e'));
+    let screen = text(&render(&state, 80, 12));
+    assert!(
+        screen.contains("error: this client may only observe"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn help_marks_control_keys_only_for_observe_only_clients() {
+    let mut state = AppState {
+        show_help: true,
+        ..Default::default()
+    };
+    for (tab, keys) in [
+        (Tab::Topics, &["Ctrl-R then y  "][..]),
+        (Tab::Nodes, &["L  ", "Ctrl-R then y  "]),
+        (Tab::Log, &["Ctrl-R then y  "]),
+        (Tab::Joints, &["e  ", "x  ", "Ctrl-R then y  "]),
+        (Tab::Params, &["e  ", "Ctrl-R then y  "]),
+    ] {
+        state.active_tab = tab;
+        for observe_only in [false, true] {
+            state.observe_only = observe_only;
+            let screen = text(&render(&state, 140, 40));
+            let marked: Vec<_> = screen
+                .lines()
+                .filter(|l| l.contains("(needs the control role)"))
+                .map(|l| l.trim_start_matches(|c: char| !c.is_ascii_alphabetic()))
+                .collect();
+            let expected = if observe_only { keys } else { &[] };
+            assert_eq!(marked.len(), expected.len(), "{screen}");
+            for (line, key) in marked.iter().zip(expected) {
+                assert!(line.starts_with(key), "{screen}");
+            }
+        }
+    }
+}
+
+#[test]
 fn all_five_tabs_fit_in_a_narrow_header() {
     let state = AppState {
         active_tab: Tab::Params,

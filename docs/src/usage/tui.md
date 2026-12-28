@@ -81,7 +81,9 @@ If the agent gives this client the
 [`observe` role](../configuration/agent-config.md#client-roles), the second header
 line shows `observe-only`. The keys that need `control` then only show why they do
 nothing: `L` on Nodes, `e` and `x` on Joints, `e` on Params, and `Ctrl-R`.
-`Ctrl-S` still works.
+`Ctrl-S` still works, and `Ctrl-R` leaves the result of a stop on screen instead
+of showing its reason. The help overlay marks these keys as needing the control
+role.
 
 ## Filtering
 

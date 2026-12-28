@@ -250,7 +250,18 @@ fn refuse_control_key(
     let status = Some(format!("error: {REASON}"));
     match (state.active_tab, key.code) {
         _ if is_ctrl(key, 'r') => {
-            state.stop_notice = Some(StopNotice::NotConfirmed(StopCommand::Clear, REASON.into()));
+            // The outcome of a stop, pending or shown, matters more than the reason.
+            if !matches!(
+                state.stop_notice,
+                Some(
+                    StopNotice::Sending(StopCommand::Stop)
+                        | StopNotice::Latched { .. }
+                        | StopNotice::NotConfirmed(StopCommand::Stop, _)
+                )
+            ) {
+                state.stop_notice =
+                    Some(StopNotice::NotConfirmed(StopCommand::Clear, REASON.into()));
+            }
         }
         (Tab::Nodes, KeyCode::Char('L')) => {
             // The status is only shown beside a loaded level.
@@ -261,7 +272,10 @@ fn refuse_control_key(
             state.joint_status = status;
             state.active_pane = Pane::Right;
         }
-        (Tab::Params, KeyCode::Char('e')) => state.param_status = status,
+        (Tab::Params, KeyCode::Char('e')) => {
+            state.param_status = status;
+            state.active_pane = Pane::Right;
+        }
         _ => return false,
     }
     true
@@ -787,6 +801,47 @@ mod tests {
             handle_key_event(&mut s, &tx, ctrl('s')),
             AppAction::Stop(StopCommand::Stop)
         );
+    }
+
+    #[test]
+    fn observe_only_ctrl_r_keeps_a_pending_stop_so_its_failure_shows() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let mut state = AppState {
+            observe_only: true,
+            ..Default::default()
+        };
+        handle_key_event(&mut state, &tx, ctrl('s'));
+        handle_key_event(&mut state, &tx, ctrl('r'));
+        state.finish_stop_command(StopCommand::Stop, Err("no reply".into()));
+        assert_eq!(
+            state.stop_notice,
+            Some(StopNotice::NotConfirmed(
+                StopCommand::Stop,
+                "no reply".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn observe_only_ctrl_r_keeps_a_shown_stop_outcome() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        for outcome in [
+            StopNotice::Latched {
+                hold_published: false,
+                detail: "hold NOT published".into(),
+            },
+            StopNotice::NotConfirmed(StopCommand::Stop, "no reply".into()),
+        ] {
+            let mut state = AppState {
+                observe_only: true,
+                stop_notice: Some(outcome.clone()),
+                ..Default::default()
+            };
+            handle_key_event(&mut state, &tx, ctrl_r);
+            assert_eq!(state.stop_notice, Some(outcome));
+        }
     }
 
     #[test]
