@@ -383,6 +383,7 @@ mod tests {
             cert_path: path(&agent_dir, "cert.pem"),
             key_path: path(&agent_dir, "key.pem"),
             allowed_clients: vec![client_pin],
+            observe_clients: vec![],
             insecure: false,
         };
         let settings = QuicClientSettings {

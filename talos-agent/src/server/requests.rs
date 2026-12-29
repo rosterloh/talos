@@ -1,6 +1,7 @@
 use talos_common::config::AgentConfig;
 use talos_common::protocol::messages::{Request, Response};
-use talos_common::protocol::types::TopicSub;
+use talos_common::protocol::types::{Role, TopicSub};
+use tracing::warn;
 
 use super::RouterHandle;
 use super::control::{
@@ -13,6 +14,26 @@ use super::parameters::{get_parameters, list_parameters, set_parameter};
 use crate::router::ClientId;
 use crate::{GraphHandle, JointPublisher};
 
+/// The connection a request came from.
+#[derive(Clone, Copy)]
+pub(super) struct Client {
+    pub id: ClientId,
+    pub role: Role,
+}
+
+/// The reply to a request that `client`'s role doesn't cover, or `None` if it
+/// may run. Every transport must ask this before it looks at a request.
+pub(super) fn refusal(request: &Request, client: Client) -> Option<Response> {
+    let required = request.required_role();
+    if client.role >= required {
+        return None;
+    }
+    warn!(client = client.id, role = ?client.role, "request refused: it needs the {required:?} role");
+    Some(Response::Error(
+        "refused: this client may only observe".into(),
+    ))
+}
+
 pub(super) async fn handle_request(
     request: &Request,
     config: &AgentConfig,
@@ -20,8 +41,11 @@ pub(super) async fn handle_request(
     graph_handle: &GraphHandle,
     router: &RouterHandle,
     control: &ControlHandle,
-    client_id: ClientId,
+    client: Client,
 ) -> Option<Response> {
+    if let Some(refused) = refusal(request, client) {
+        return Some(refused);
+    }
     match request {
         Request::Subscribe { topics } => {
             let topic_subs: Vec<TopicSub> = topics
@@ -40,11 +64,11 @@ pub(super) async fn handle_request(
             router
                 .lock()
                 .await
-                .subscribe(client_id, topics.iter().cloned());
+                .subscribe(client.id, topics.iter().cloned());
             Some(Response::Subscribed { topics: topic_subs })
         }
         Request::Unsubscribe { topics } => {
-            router.lock().await.unsubscribe(client_id, topics);
+            router.lock().await.unsubscribe(client.id, topics);
             Some(Response::Unsubscribed {
                 topics: topics.clone(),
             })
@@ -57,7 +81,7 @@ pub(super) async fn handle_request(
                 graph_handle,
                 router,
                 control,
-                client_id,
+                client,
             )
             .await,
         ),
@@ -71,34 +95,35 @@ pub(super) async fn handle_control_request(
     graph_handle: &GraphHandle,
     router: &RouterHandle,
     control: &ControlHandle,
-    client_id: ClientId,
+    client: Client,
 ) -> Response {
     match request {
-        Request::GetTopicStats => Response::TopicStats(router.lock().await.topic_stats(client_id)),
+        Request::GetTopicStats => Response::TopicStats(router.lock().await.topic_stats(client.id)),
         Request::GetTopicEndpoints { topic } => topic_endpoints(topic, graph_handle).await,
         Request::ListTopics => list_topics(config, graph_handle).await,
         Request::ListNodes => list_nodes(graph_handle).await,
         Request::ListPoses => Response::PoseList(configured_poses(config)),
-        Request::StartControlSession => start_session(config, router, control, client_id).await,
-        Request::ControlHeartbeat => heartbeat(control, client_id).await,
+        Request::StartControlSession => start_session(config, router, control, client.id).await,
+        Request::ControlHeartbeat => heartbeat(control, client.id).await,
         Request::SetJointPosition { joint, position } => {
             set_joint_position(
                 config,
                 router,
                 joint_publisher,
                 control,
-                client_id,
+                client.id,
                 joint,
                 *position,
             )
             .await
         }
         Request::ExecutePose { name } => {
-            execute_pose(config, router, joint_publisher, control, client_id, name).await
+            execute_pose(config, router, joint_publisher, control, client.id, name).await
         }
-        Request::Stop => stop(config, router, joint_publisher, control, client_id).await,
-        Request::ClearStop => clear_stop(control, client_id).await,
+        Request::Stop => stop(config, router, joint_publisher, control, client.id).await,
+        Request::ClearStop => clear_stop(control, client.id).await,
         Request::GetStopState => stop_state(control).await,
+        Request::GetRole => Response::Role(client.role),
         Request::ListParameters { node } => list_parameters(node, graph_handle).await,
         Request::GetParameters { node, names } => get_parameters(node, names, graph_handle).await,
         Request::SetParameter { node, name, value } => {

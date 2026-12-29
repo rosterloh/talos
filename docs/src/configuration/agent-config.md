@@ -28,16 +28,36 @@ allowed_clients = [
 | --- | --- |
 | `bind_addr` | Required. The address to listen on. Prefer the robot's own address; `0.0.0.0` listens on every interface. |
 | `cert_path`, `key_path` | The agent's certificate and private key, PEM or DER. |
-| `allowed_clients` | SHA-256 fingerprints of the client certificates that may connect. |
+| `allowed_clients` | SHA-256 fingerprints of the client certificates with the `control` role. |
+| `observe_clients` | SHA-256 fingerprints of the client certificates with the `observe` role. |
 | `insecure` | `true` turns client authentication off. Default `false`. |
 
 QUIC uses mutual TLS: the agent only accepts listed client certificates, and
-clients only trust an agent they have pinned. If `cert_path`, `key_path` or
-`allowed_clients` is missing, the agent refuses to start, even when UDS is also
-configured. Restart the agent after changing any of these keys.
+clients only trust an agent they have pinned. If `cert_path` or `key_path` is
+missing, or both client lists are empty, the agent refuses to start, even when
+UDS is also configured. Restart the agent after changing any of these keys.
 
 A fingerprint is 64 hex digits, with or without colons or a `sha256:` prefix. It
 is the value `openssl x509 -in cert.pem -noout -fingerprint -sha256` prints.
+
+### Client Roles
+
+| Role | Can do |
+| --- | --- |
+| `observe` | List topics, nodes, poses and parameters; subscribe; read topic stats, endpoints, parameters, logger levels and the stop state; send the [software stop](../features/joint-control.md#software-stop). |
+| `control` | Everything in `observe`, plus control sessions, joint commands, poses, setting parameters and logger levels, and clearing the software stop. |
+
+```toml
+allowed_clients = ["sha256:<your workstation>"]
+observe_clients = ["sha256:<a dashboard>"]
+```
+
+The agent refuses any other request from an `observe` client with an error. A
+fingerprint in both lists is a config error. An `observe` client can still end
+someone else's control session, because the software stop is open to everyone.
+
+Clients on the Unix socket always have `control`; the socket's file permissions
+decide who can connect. So does every client in [insecure mode](#insecure-mode).
 
 ### Set Up Certificates
 
@@ -53,8 +73,9 @@ is the value `openssl x509 -in cert.pem -noout -fingerprint -sha256` prints.
    talos-cli gen-cert --out ~/.config/talos
    ```
 
-3. Put the client's fingerprint in the agent's `allowed_clients`, and start the
-   agent. It logs its own fingerprint.
+3. Put the client's fingerprint in the agent's `allowed_clients`, or in
+   `observe_clients` if it should only watch, and start the agent. It logs its
+   own fingerprint.
 4. Put the agent's fingerprint in the client's `client.toml`, as shown below.
 
 `gen-cert` writes `cert.pem` and `key.pem`, prints the fingerprint, and never
@@ -70,7 +91,7 @@ openssl x509 -in cert.pem -noout -fingerprint -sha256
 ```
 
 When the agent refuses a client certificate, both sides report its fingerprint.
-Check that it is the client you expect before adding it to `allowed_clients`.
+Check that it is the client you expect before adding it to a list.
 
 ### QUIC Client Config
 
@@ -107,7 +128,8 @@ the agent. Use it only on an isolated network. Each side's setting covers only
 its own check: an insecure client still needs a listed certificate to reach an
 authenticated agent. Both sides print a warning at startup.
 
-`insecure` can't be combined with `allowed_clients` or `server_fingerprints`.
+`insecure` can't be combined with `allowed_clients`, `observe_clients` or
+`server_fingerprints`.
 
 ## Dual Transport Config
 

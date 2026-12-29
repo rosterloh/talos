@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use talos_common::error::Error;
 use talos_common::protocol::messages::{Request, Response};
+use talos_common::protocol::types::Role;
 use talos_common::session::ProtocolClient;
 use talos_common::session::uds::UdsProtocolClient;
 use tokio::sync::mpsc;
@@ -35,14 +36,8 @@ pub async fn run(
             ClientConfig::Uds { socket_path } => {
                 match UdsProtocolClient::connect(socket_path).await {
                     Ok(client) => {
-                        {
-                            let mut s = state.lock().unwrap();
-                            s.connected = true;
-                            s.connect_error = None;
-                            s.transport_type = Some(TransportType::Uds);
-                        }
                         info!(path = %socket_path, "connected to agent via UDS");
-                        connect_and_run(client, &state, &mut cmd_rx).await
+                        run_session(client, TransportType::Uds, &state, &mut cmd_rx).await
                     }
                     Err(e) => Err(format!(
                         "UDS connect failed: {}",
@@ -54,14 +49,8 @@ pub async fn run(
             ClientConfig::Quic { addr, settings } => {
                 match talos_common::session::QuicProtocolClient::connect(addr, settings).await {
                     Ok(client) => {
-                        {
-                            let mut s = state.lock().unwrap();
-                            s.connected = true;
-                            s.connect_error = None;
-                            s.transport_type = Some(TransportType::Quic);
-                        }
                         info!(addr = %addr, "connected to agent via QUIC");
-                        connect_and_run(client, &state, &mut cmd_rx).await
+                        run_session(client, TransportType::Quic, &state, &mut cmd_rx).await
                     }
                     Err(e) => Err(format!(
                         "QUIC connect failed: {}",
@@ -108,6 +97,28 @@ fn note_handshake_error(e: Error, state: &Mutex<AppState>) -> Error {
         state.lock().unwrap().connect_error = Some(e.to_string());
     }
     e
+}
+
+/// Learn this client's role before the UI shows the connection, then run it.
+async fn run_session<C: ProtocolClient>(
+    mut client: C,
+    transport: TransportType,
+    state: &Arc<Mutex<AppState>>,
+    cmd_rx: &mut mpsc::UnboundedReceiver<Request>,
+) -> Result<(), String> {
+    let role = match client.request(Request::GetRole).await {
+        Ok(Response::Role(role)) => role,
+        Ok(other) => return Err(format!("unexpected reply to GetRole: {other:?}")),
+        Err(e) => return Err(e.to_string()),
+    };
+    {
+        let mut s = state.lock().unwrap();
+        s.connected = true;
+        s.connect_error = None;
+        s.transport_type = Some(transport);
+        s.observe_only = role == Role::Observe;
+    }
+    connect_and_run(client, state, cmd_rx).await
 }
 
 /// Run the protocol session for one connection lifetime.
@@ -824,6 +835,25 @@ mod tests {
             s.joint_status.as_deref(),
             Some("error: not sent: cancelled by the software stop")
         );
+    }
+
+    #[tokio::test]
+    async fn the_agent_decides_whether_the_tui_only_observes() {
+        let state = Arc::new(Mutex::new(AppState::default()));
+        for (role, observe_only) in [(Role::Observe, true), (Role::Control, false)] {
+            let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+            drop(cmd_tx);
+            let client = FakeClient::new(sample_topics());
+            client
+                .request_responses
+                .lock()
+                .unwrap()
+                .push_front(Response::Role(role));
+            run_session(client, TransportType::Uds, &state, &mut cmd_rx)
+                .await
+                .unwrap();
+            assert_eq!(state.lock().unwrap().observe_only, observe_only);
+        }
     }
 
     #[tokio::test]

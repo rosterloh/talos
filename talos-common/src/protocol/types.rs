@@ -1,5 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+/// What a client may do. Ordered: each role includes the ones before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Role {
+    /// Read, subscribe and send the software stop.
+    Observe,
+    /// Everything, including changing the robot.
+    Control,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopicSub {
     pub topic: String,

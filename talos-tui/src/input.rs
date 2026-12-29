@@ -7,7 +7,7 @@ use talos_common::protocol::types::LOGGER_LEVELS;
 use tokio::sync::mpsc;
 
 use crate::state::{
-    AppState, FilterTarget, JointFocus, LogLevel, Pane, StopCommand, Tab, node_fqn,
+    AppState, FilterTarget, JointFocus, LogLevel, Pane, StopCommand, StopNotice, Tab, node_fqn,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +71,10 @@ pub fn handle_key_event(
 
     if state.editing_param {
         params::handle_edit_key(state, cmd_tx, key);
+        return AppAction::Continue;
+    }
+
+    if state.observe_only && refuse_control_key(state, cmd_tx, key) {
         return AppAction::Continue;
     }
 
@@ -233,6 +237,48 @@ pub fn handle_key_event(
         }
         _ => AppAction::Continue,
     }
+}
+
+/// For an observe-only client: say why a key that needs control does nothing.
+/// False if `key` is not one. The agent refuses these requests anyway.
+fn refuse_control_key(
+    state: &mut AppState,
+    cmd_tx: &mpsc::UnboundedSender<Request>,
+    key: KeyEvent,
+) -> bool {
+    const REASON: &str = "this client may only observe";
+    let status = Some(format!("error: {REASON}"));
+    match (state.active_tab, key.code) {
+        _ if is_ctrl(key, 'r') => {
+            // The outcome of a stop, pending or shown, matters more than the reason.
+            if !matches!(
+                state.stop_notice,
+                Some(
+                    StopNotice::Sending(StopCommand::Stop)
+                        | StopNotice::Latched { .. }
+                        | StopNotice::NotConfirmed(StopCommand::Stop, _)
+                )
+            ) {
+                state.stop_notice =
+                    Some(StopNotice::NotConfirmed(StopCommand::Clear, REASON.into()));
+            }
+        }
+        (Tab::Nodes, KeyCode::Char('L')) => {
+            // The status is only shown beside a loaded level.
+            load_logger_level(state, cmd_tx);
+            state.logger_status = status;
+        }
+        (Tab::Joints, KeyCode::Char('e' | 'x')) => {
+            state.joint_status = status;
+            state.active_pane = Pane::Right;
+        }
+        (Tab::Params, KeyCode::Char('e')) => {
+            state.param_status = status;
+            state.active_pane = Pane::Right;
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn is_ctrl(key: KeyEvent, c: char) -> bool {
@@ -680,6 +726,122 @@ mod tests {
             AppAction::Continue
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn observe_only_client_can_stop_but_not_change_anything() {
+        use talos_common::protocol::types::{NodeInfo, ParamInfo, ParamValue, PoseInfo, Role};
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let plain = |c| KeyEvent::from(KeyCode::Char(c));
+        let state = |observe_only, active_tab, joint_focus| {
+            let mut state = AppState {
+                observe_only,
+                active_tab,
+                joint_focus,
+                active_pane: Pane::Right,
+                nodes: vec![NodeInfo {
+                    name: "foo".into(),
+                    namespace: "/".into(),
+                    publishers: vec![],
+                    subscribers: vec![],
+                    services: vec![],
+                }],
+                poses: vec![PoseInfo {
+                    name: "home".into(),
+                    positions: vec![],
+                }],
+                parameters: vec![ParamInfo {
+                    name: "gain".into(),
+                    value: ParamValue::Integer(1),
+                    descriptor: Default::default(),
+                }],
+                ..Default::default()
+            };
+            state.update_joints_from_urdf(
+                "<robot name='r'><link name='a'/><link name='b'/>\
+                 <joint name='j' type='continuous'><parent link='a'/><child link='b'/></joint></robot>",
+            );
+            state
+        };
+
+        for (tab, focus, key) in [
+            (Tab::Topics, JointFocus::JointList, ctrl('r')),
+            (Tab::Nodes, JointFocus::JointList, plain('L')),
+            (Tab::Joints, JointFocus::JointList, plain('e')),
+            (Tab::Joints, JointFocus::PoseList, plain('x')),
+            (Tab::Params, JointFocus::JointList, plain('e')),
+        ] {
+            for observe_only in [true, false] {
+                let mut s = state(observe_only, tab, focus);
+                assert_eq!(handle_key_event(&mut s, &tx, key), AppAction::Continue);
+                let sent = std::iter::from_fn(|| rx.try_recv().ok())
+                    .filter(|r| r.required_role() == Role::Control)
+                    .count()
+                    > 0;
+                let started = sent
+                    || s.stop_clear_confirming
+                    || s.editing_joint
+                    || s.pose_confirming
+                    || s.editing_param;
+                assert_eq!(started, !observe_only, "{key:?}");
+                let shown = [&s.logger_status, &s.joint_status, &s.param_status]
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .chain(s.stop_notice.as_ref().map(ToString::to_string))
+                    .any(|m| m.contains("may only observe"));
+                assert_eq!(shown, observe_only, "{key:?}");
+            }
+        }
+
+        let mut s = state(true, Tab::Topics, JointFocus::JointList);
+        assert_eq!(
+            handle_key_event(&mut s, &tx, ctrl('s')),
+            AppAction::Stop(StopCommand::Stop)
+        );
+    }
+
+    #[test]
+    fn observe_only_ctrl_r_keeps_a_pending_stop_so_its_failure_shows() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let mut state = AppState {
+            observe_only: true,
+            ..Default::default()
+        };
+        handle_key_event(&mut state, &tx, ctrl('s'));
+        handle_key_event(&mut state, &tx, ctrl('r'));
+        state.finish_stop_command(StopCommand::Stop, Err("no reply".into()));
+        assert_eq!(
+            state.stop_notice,
+            Some(StopNotice::NotConfirmed(
+                StopCommand::Stop,
+                "no reply".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn observe_only_ctrl_r_keeps_a_shown_stop_outcome() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        for outcome in [
+            StopNotice::Latched {
+                hold_published: false,
+                detail: "hold NOT published".into(),
+            },
+            StopNotice::NotConfirmed(StopCommand::Stop, "no reply".into()),
+        ] {
+            let mut state = AppState {
+                observe_only: true,
+                stop_notice: Some(outcome.clone()),
+                ..Default::default()
+            };
+            handle_key_event(&mut state, &tx, ctrl_r);
+            assert_eq!(state.stop_notice, Some(outcome));
+        }
     }
 
     #[test]

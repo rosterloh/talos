@@ -10,6 +10,14 @@ use ratatui::{
 pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
     f.render_widget(Clear, area);
     let [body, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let line = |s: &'static str| {
+        let key = s.split("  ").next();
+        if state.observe_only && matches!(key, Some("L" | "e" | "x" | "Ctrl-R then y")) {
+            Line::from(format!("{s} (needs the control role)"))
+        } else {
+            Line::from(s)
+        }
+    };
     let mut lines = vec![
         Line::from("Ctrl-S  Software stop, from anywhere"),
         Line::from("1–5  Switch tab"),
@@ -65,10 +73,10 @@ pub fn draw(f: &mut Frame, state: &AppState, area: Rect) {
             "/  Filter parameters",
         ],
     };
-    lines.extend(actions.iter().map(|s| Line::from(*s)));
+    lines.extend(actions.iter().map(|s| line(s)));
     lines.extend([
         Line::from(""),
-        Line::from("Ctrl-R then y  Clear the software stop; no motion, no control session"),
+        line("Ctrl-R then y  Clear the software stop; no motion, no control session"),
         Line::from("The software stop is not an e-stop: it only affects talos joint commands"),
         Line::from("Text input: Left / Right cursor, Backspace delete, Ctrl-U clear"),
         Line::from("Filter: Enter applies; Esc restores the previous filter"),

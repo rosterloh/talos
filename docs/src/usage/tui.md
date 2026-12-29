@@ -75,6 +75,16 @@ Many terminals use `Ctrl-S` to pause output. The TUI turns that off while it
 runs, but a terminal emulator or multiplexer that binds `Ctrl-S` itself never
 passes it on. Check that the key reaches the TUI before you rely on it.
 
+## Observe-Only Clients
+
+If the agent gives this client the
+[`observe` role](../configuration/agent-config.md#client-roles), the second header
+line shows `observe-only`. The keys that need `control` then only show why they do
+nothing: `L` on Nodes, `e` and `x` on Joints, `e` on Params, and `Ctrl-R`.
+`Ctrl-S` still works, and `Ctrl-R` leaves the result of a stop on screen instead
+of showing its reason. The help overlay marks these keys as needing the control
+role.
+
 ## Filtering
 
 Press `/` to filter the list on the current tab: topic names on Topics, node

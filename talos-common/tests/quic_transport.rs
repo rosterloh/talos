@@ -61,6 +61,7 @@ fn agent_config(cert: &Path, key: &Path, allowed: &[CertFingerprint]) -> QuicTra
         cert_path: Some(cert.display().to_string()),
         key_path: Some(key.display().to_string()),
         allowed_clients: allowed.to_vec(),
+        observe_clients: Vec::new(),
         insecure: false,
     }
 }

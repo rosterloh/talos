@@ -6,6 +6,7 @@ use talos_common::error::Error;
 use talos_common::protocol::codec::BincodeCodec;
 use talos_common::protocol::hello::agent_handshake;
 use talos_common::protocol::messages::{Request, Response};
+use talos_common::protocol::types::Role;
 use talos_common::transport::uds::UdsTransport;
 use talos_common::transport::{TransportConfig, TransportServer};
 use tokio_util::codec::{FramedRead, FramedWrite};
@@ -13,7 +14,7 @@ use tracing::{error, info, warn};
 
 use super::RouterHandle;
 use super::control::{ControlHandle, end_session};
-use super::requests::handle_request;
+use super::requests::{Client, handle_request};
 use crate::{GraphHandle, JointPublisher};
 
 /// Accept UDS connections and spawn a handler task for each client.
@@ -67,6 +68,11 @@ async fn handle_uds_connection(
         return;
     }
     let (client_id, mut data_rx) = router.lock().await.register();
+    // Access to the socket is its file permissions.
+    let client = Client {
+        id: client_id,
+        role: Role::Control,
+    };
 
     let mut reader = FramedRead::new(conn.reader, BincodeCodec::<Request>::new());
     let mut writer = FramedWrite::new(conn.writer, BincodeCodec::<Response>::new());
@@ -77,7 +83,7 @@ async fn handle_uds_connection(
                 match req {
                     Some(Ok(request)) => {
                         if let Some(response) =
-                            handle_request(&request, &config, &joint_publisher, &graph_handle, &router, &control, client_id).await
+                            handle_request(&request, &config, &joint_publisher, &graph_handle, &router, &control, client).await
                             && let Err(e) = writer.send(response).await
                         {
                             error!("failed to send response: {e}");

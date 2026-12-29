@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::protocol::types::Role;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -60,9 +61,12 @@ pub struct QuicTransportConfig {
     /// The agent's certificate and private key, PEM or DER.
     pub cert_path: Option<String>,
     pub key_path: Option<String>,
-    /// Certificates of the clients that may connect.
+    /// Certificates of the clients with [`Role::Control`].
     #[serde(default)]
     pub allowed_clients: Vec<CertFingerprint>,
+    /// Certificates of the clients with [`Role::Observe`].
+    #[serde(default)]
+    pub observe_clients: Vec<CertFingerprint>,
     /// Accept any client, without authentication.
     #[serde(default)]
     pub insecure: bool,
@@ -75,6 +79,7 @@ impl Default for QuicTransportConfig {
             cert_path: None,
             key_path: None,
             allowed_clients: Vec::new(),
+            observe_clients: Vec::new(),
             insecure: false,
         }
     }
@@ -90,6 +95,9 @@ impl QuicTransportConfig {
             if !self.allowed_clients.is_empty() {
                 return fail("insecure = true would ignore allowed_clients; remove one of them");
             }
+            if !self.observe_clients.is_empty() {
+                return fail("insecure = true would ignore observe_clients; remove one of them");
+            }
             return Ok(());
         }
         if self.cert_path.is_none() {
@@ -98,13 +106,33 @@ impl QuicTransportConfig {
                  or set insecure = true to accept any client",
             );
         }
-        if self.allowed_clients.is_empty() {
+        if self.allowed_clients.is_empty() && self.observe_clients.is_empty() {
             return fail(
-                "allowed_clients is empty, so no client could connect; list each client \
-                 certificate's SHA-256 fingerprint, or set insecure = true to accept any client",
+                "allowed_clients and observe_clients are empty, so no client could connect; \
+                 list each client certificate's SHA-256 fingerprint, or set insecure = true to accept any client",
             );
         }
+        if let Some(both) = self
+            .observe_clients
+            .iter()
+            .find(|c| self.allowed_clients.contains(c))
+        {
+            return fail(&format!(
+                "{both} is in both allowed_clients and observe_clients; remove one of them"
+            ));
+        }
         Ok(())
+    }
+
+    /// The role of the client with this certificate; `None` if it isn't listed.
+    pub fn role_of(&self, client: &CertFingerprint) -> Option<Role> {
+        if self.observe_clients.contains(client) {
+            Some(Role::Observe)
+        } else if self.allowed_clients.contains(client) {
+            Some(Role::Control)
+        } else {
+            None
+        }
     }
 }
 
@@ -538,12 +566,25 @@ mod tests {
             let toml = format!("[transport.quic]\nbind_addr = \"127.0.0.1:0\"\n{body}");
             toml::from_str::<AgentConfig>(&toml)
                 .map_err(|e| e.to_string())
-                .and_then(|c| c.validate().map_err(|e| e.to_string()))
+                .and_then(|c| c.validate().map(|()| c).map_err(|e| e.to_string()))
         };
         let keys = "cert_path = \"c\"\nkey_path = \"k\"\n";
         let allow = format!("allowed_clients = [\"{HEX}\"]\n");
 
-        check(&format!("{keys}{allow}")).unwrap();
+        // The same certificate, spelled differently.
+        let observe = format!("observe_clients = [\"sha256:{}\"]\n", HEX.to_uppercase());
+
+        let client = HEX.parse().unwrap();
+        let role = |config: AgentConfig| config.transport.quic.unwrap().role_of(&client);
+        assert_eq!(
+            role(check(&format!("{keys}{allow}")).unwrap()),
+            Some(Role::Control)
+        );
+        assert_eq!(
+            role(check(&format!("{keys}{observe}")).unwrap()),
+            Some(Role::Observe)
+        );
+        assert_eq!(role(check("insecure = true\n").unwrap()), None);
         check("insecure = true\n").unwrap();
         for (body, expected) in [
             (String::new(), "cert_path"),
@@ -551,6 +592,8 @@ mod tests {
             (keys.to_string(), "allowed_clients"),
             ("cert_path = \"c\"\ninsecure = true\n".into(), "together"),
             (format!("{allow}insecure = true\n"), "insecure"),
+            (format!("{observe}insecure = true\n"), "observe_clients"),
+            (format!("{keys}{allow}{observe}"), "is in both"),
             (
                 format!("{keys}allowed_clients = [\"nope\"]\n"),
                 "invalid certificate fingerprint 'nope'",
