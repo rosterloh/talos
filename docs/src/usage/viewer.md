@@ -7,6 +7,7 @@ lets you drive the joints with sliders. It does not connect to an agent yet.
 ```bash
 cargo run -p talos-viewer                      # bundled demo arm
 cargo run -p talos-viewer -- path/to/robot.urdf
+cargo run -p talos-viewer -- --package-path ~/ws/src path/to/robot.urdf
 ```
 
 A plain `cargo build` skips the viewer, so the robot build does not compile
@@ -15,6 +16,33 @@ the GUI stack; `-p talos-viewer` (as above) builds it.
 Drag in the viewport to orbit and scroll to zoom. The view is Z-up, matching
 ROS. It needs a GPU adapter through wgpu; on a machine without one, set
 `SLINT_WGPU_CPU=1` to allow a software adapter such as lavapipe.
+
+## Meshes
+
+STL (binary and ASCII) and OBJ visuals are read from local disk. The mesh
+`scale`, mirrored ones included, and the visual's origin are applied. A mesh
+filename can be:
+
+- `package://<pkg>/<file>`: read from `<DIR>/<pkg>/<file>`, where `<DIR>` is a
+  `--package-path`. Give the directory that holds the package directories, not
+  the package itself. Repeat the option to search several directories; the
+  first one holding `<pkg>` is used. There is no ROS environment lookup, and
+  the directory must be named after the package.
+- `file:///absolute/path`, or a plain absolute path.
+- A path relative to the URDF file.
+
+A `package://` URI that leaves its package directory, through `..` or a
+symlink, is rejected. `colcon build --symlink-install` creates such symlinks,
+so point `--package-path` at the source directory in that case.
+
+A mesh that is missing, broken, unsupported, over 64 MiB or over 2 million
+triangles is skipped with a warning naming the file, and the rest of the robot
+is drawn. Collision geometry is never drawn in its place.
+
+DAE (COLLADA) meshes are not supported yet: the `mesh-loader` crate puts some
+DAE parts in the wrong place, so its DAE support is switched off. This affects
+many common robots, including Universal Robots (UR) and Franka arms, whose
+visual meshes are DAE: those links are missing from the view.
 
 ## Crates
 
@@ -29,7 +57,10 @@ ROS. It needs a GPU adapter through wgpu; on a machine without one, set
 
 ## Limitations
 
-- Mesh visuals (`package://` STL, DAE, OBJ) are skipped with a warning.
+- DAE mesh visuals are skipped with a warning (see [Meshes](#meshes)).
+- Mesh files must be on this machine; the agent does not serve them yet.
+- Colours and textures stored in mesh files are ignored; the URDF material is
+  used.
 - Capsules are drawn as cylinders.
 - Translucent material colours are drawn opaque.
 - Revolute and prismatic joints whose limits are equal, missing or too large

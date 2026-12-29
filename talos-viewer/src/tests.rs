@@ -73,9 +73,9 @@ fn pixel(
 fn renders_robot_over_background() {
     let (device, queue) = gpu().expect("no wgpu adapter");
     let robot: Robot = crate::demo_robot();
-    let mut renderer = Renderer::new(&device, &queue, &robot);
+    let mut renderer = Renderer::new(&device, &queue, &robot, &HashMap::new());
     let positions = initial_positions(&robot);
-    let camera = initial_camera(&robot, &positions);
+    let camera = initial_camera(&robot, &positions, &HashMap::new());
     let texture = renderer.render(&positions, &camera, 200, 200);
 
     let corner = pixel(&device, &queue, &texture, 0, 0);
@@ -121,7 +121,7 @@ fn camera_starts_outside_large_visuals() {
           <geometry><box size="3 3 1"/></geometry></visual></link></robot>"#,
     )
     .unwrap();
-    let camera = initial_camera(&robot, &HashMap::new());
+    let camera = initial_camera(&robot, &HashMap::new(), &HashMap::new());
     // Half the box diagonal is about 2.18 m.
     assert!(camera.distance > 2.2, "distance {}", camera.distance);
 }
@@ -148,7 +148,7 @@ fn camera_frames_visuals_far_from_an_empty_world_link() {
             <origin xyz="500 0 0"/></joint></robot>"#,
     )
     .unwrap();
-    let camera = initial_camera(&robot, &HashMap::new());
+    let camera = initial_camera(&robot, &HashMap::new(), &HashMap::new());
     assert!(
         camera
             .target
@@ -163,7 +163,7 @@ fn narrow_viewport_keeps_the_robot_in_view() {
           <geometry><sphere radius="1"/></geometry></visual></link></robot>"#,
     )
     .unwrap();
-    let camera = initial_camera(&robot, &HashMap::new());
+    let camera = initial_camera(&robot, &HashMap::new(), &HashMap::new());
     let view_proj = camera.view_proj(200.0 / 720.0);
     for d in [
         talos_urdf::Vec3::X,
@@ -185,7 +185,7 @@ fn skipped_meshes_do_not_move_the_camera() {
         </link></robot>"#,
     )
     .unwrap();
-    let camera = initial_camera(&robot, &HashMap::new());
+    let camera = initial_camera(&robot, &HashMap::new(), &HashMap::new());
     assert!(camera.target.length() < 1e-3, "target {}", camera.target);
 }
 
@@ -196,7 +196,7 @@ fn large_primitive_fits_the_view() {
           <geometry><sphere radius="25"/></geometry></visual></link></robot>"#,
     )
     .unwrap();
-    let camera = initial_camera(&robot, &HashMap::new());
+    let camera = initial_camera(&robot, &HashMap::new(), &HashMap::new());
     let view_proj = camera.view_proj(1.0);
     for d in [
         talos_urdf::Vec3::X,
