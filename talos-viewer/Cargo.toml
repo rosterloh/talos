@@ -14,7 +14,7 @@ clap = { workspace = true }
 # Fork: 0.1.13 misplaces DAE parts, and some malformed DAE files hang or abort it. Go back
 # to crates.io once a release has the placement fix (openrr/mesh-loader#89) and the
 # hardening commits, which are only in the fork so far.
-mesh-loader = { git = "https://github.com/rosterloh/mesh-loader", rev = "a9df5511408aecc4d59e06df16ebddda8d8fa7ec", default-features = false, features = ["stl", "obj", "collada"] }
+mesh-loader = { git = "https://github.com/rosterloh/mesh-loader", rev = "a73e337e31fdb41a68ad3c0561ea4eb417dd3eb5", default-features = false, features = ["stl", "obj", "collada"] }
 bytemuck = { version = "1", features = ["derive"] }
 # Load fontconfig at runtime so the build needs no fontconfig.pc (missing from the pixi env).
 # Must match the fontique version slint uses (`cargo tree -i fontique` shows one copy), or

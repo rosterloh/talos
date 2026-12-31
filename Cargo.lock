@@ -3496,7 +3496,7 @@ dependencies = [
 [[package]]
 name = "mesh-loader"
 version = "0.1.13"
-source = "git+https://github.com/rosterloh/mesh-loader?rev=a9df5511408aecc4d59e06df16ebddda8d8fa7ec#a9df5511408aecc4d59e06df16ebddda8d8fa7ec"
+source = "git+https://github.com/rosterloh/mesh-loader?rev=a73e337e31fdb41a68ad3c0561ea4eb417dd3eb5#a73e337e31fdb41a68ad3c0561ea4eb417dd3eb5"
 dependencies = [
  "roxmltree",
 ]
