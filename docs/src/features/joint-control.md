@@ -90,6 +90,10 @@ TUI keeps its lease, once taken, until it disconnects.
 
 ### What This Does Not Cover
 
+[Service calls](../configuration/agent-config.md#services) bypass both the
+control session and the joint limits. A service that moves the robot can do so
+while another client holds the lease.
+
 Joint limits cover position only. A target inside the limits can still be a
 large step, so speed and effort limits stay with the downstream controller.
 
@@ -108,10 +112,14 @@ control session. The agent then:
 1. latches the stop and ends any control session;
 2. publishes the hold described above, also when there was no session;
 3. refuses `SetJointPosition`, `ExecutePose`, `ControlHeartbeat` and
-   `StartControlSession` from every client until `ClearStop`.
+   `StartControlSession` from every client until `ClearStop`;
+4. refuses `CallService` too, unless the service is marked
+   [`allowed_while_stopped`](../configuration/agent-config.md#services).
 
 The latch takes effect before the hold is published, so no command from the old
-session can follow the hold.
+session can follow the hold. The same goes for a service call still waiting for
+its service to appear: it is refused, not sent. **A service call already sent is
+not cancelled**, and the service may keep running after the stop.
 
 The reply is `StopLatched { hold_published, detail }`. It says what the agent
 did, not that the robot stopped. The agent latches even if it can't publish the
@@ -135,11 +143,14 @@ and `clear-stop`.
 **The software stop is not an e-stop.** The robot still needs a hardware e-stop.
 
 - It does nothing if the agent, the network or the computer is down.
-- It only affects joint commands sent through Talos. Other ROS 2 nodes can still
-  move the robot, also on the same control topic, and are not told about it.
+- It only affects joint commands and service calls sent through Talos. Other
+  ROS 2 nodes can still move the robot, also on the same control topic, and are
+  not told about it.
 - It works by publishing a hold. Whether the robot stops depends on the
   downstream controller. Check for measured motion, not for the reply.
 - **Restarting the agent clears it.** The latch is only kept in memory.
+- It does not cancel a service call already sent, or block services marked
+  `allowed_while_stopped`.
 - It does not block other requests, such as `SetParameter`.
 
 ## Pose Presets

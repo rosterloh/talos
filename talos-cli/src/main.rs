@@ -107,6 +107,13 @@ enum Command {
         #[arg(long)]
         logger: Option<String>,
     },
+    /// Call an allow-listed service with a JSON request body
+    Call {
+        /// Service name, as listed in the agent's [services] allow-list
+        service: String,
+        /// Request body as JSON, e.g. '{"a": 20, "b": 22}'
+        request: String,
+    },
     /// Latch the agent's software stop: hold the joints and refuse joint commands
     ///
     /// Not an e-stop. It only affects joint commands sent through talos, and does
@@ -200,6 +207,9 @@ async fn run_with_client<C: ProtocolClient>(
             level,
             logger,
         } => commands::log_level::run(&mut client, node, level, logger.unwrap_or_default()).await?,
+        Command::Call { service, request } => {
+            commands::call::call(&mut client, service, request, json).await?
+        }
         Command::Stop => commands::stop::stop(&mut client).await?,
         Command::ClearStop => commands::stop::clear(&mut client).await?,
         #[cfg(feature = "quic")]

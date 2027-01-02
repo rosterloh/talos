@@ -17,6 +17,25 @@ pub struct AgentConfig {
     /// Publishes topic health as `diagnostic_msgs/DiagnosticArray` when present.
     pub diagnostics: Option<DiagnosticsConfig>,
     pub poses: HashMap<String, HashMap<String, f64>>,
+    /// Services a client may call through `talos-cli call`, keyed by service
+    /// name. Nothing is callable until it is listed here, and the value names
+    /// the compiled-in type the agent parses the request JSON into.
+    #[serde(default)]
+    pub services: HashMap<String, ServiceConfig>,
+}
+
+/// One allow-listed service: the compiled-in type to call, and whether the call
+/// is allowed while the software stop is latched.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceConfig {
+    /// Fully-qualified compiled-in type, e.g. `std_srvs/srv/SetBool`.
+    #[serde(rename = "type")]
+    pub msg_type: String,
+    /// Whether this service may still be called while the software stop is
+    /// latched. Defaults to `false`, so service calls stop with the rest of the
+    /// robot unless the operator opts one in.
+    #[serde(default)]
+    pub allowed_while_stopped: bool,
 }
 
 /// Top-level transport settings. Both `uds` and `quic` are optional; at least one should be
@@ -510,6 +529,23 @@ mod tests {
         .unwrap();
         let err = config.validate().unwrap_err().to_string();
         assert!(err.contains("/js"), "{err}");
+    }
+
+    #[test]
+    fn services_parse_and_default_to_refused_while_stopped() {
+        let config: AgentConfig = toml::from_str(
+            "[services.\"/reset\"]\ntype = \"std_srvs/srv/Trigger\"\n\
+             [services.\"/lights\"]\ntype = \"std_srvs/srv/SetBool\"\nallowed_while_stopped = true\n",
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.services.len(), 2);
+        assert_eq!(config.services["/reset"].msg_type, "std_srvs/srv/Trigger");
+        assert!(!config.services["/reset"].allowed_while_stopped);
+        assert!(config.services["/lights"].allowed_while_stopped);
+
+        let config: AgentConfig = toml::from_str("").unwrap();
+        assert!(config.services.is_empty());
     }
 
     #[test]

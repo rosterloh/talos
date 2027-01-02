@@ -116,6 +116,27 @@ talos-cli set-param /talos_agent rate 50.0
 The agent reaches each node through the standard `rcl_interfaces` parameter
 services, so the target node must be running.
 
+## Service Calls
+
+Call a ROS 2 service with a JSON request body:
+
+```bash
+talos-cli call /lights '{"data": true}'
+talos-cli call /reset_odometry '{}'
+```
+
+The service must be listed under
+[`[services]`](../configuration/agent-config.md#services) in the agent config, and
+the client needs the [`control` role](../configuration/agent-config.md#client-roles).
+`call` prints the response and exits non-zero if the agent refuses the call or it
+fails. A response with `success: false` still exits zero. If the call times out,
+the result is unknown: the service may still have run.
+
+Service calls need no control session and are **not checked against the joint
+limits**, even if the service moves the robot. A latched
+[software stop](../features/joint-control.md#software-stop) refuses them unless the
+config allows that service.
+
 ## Software Stop
 
 ```bash
@@ -124,7 +145,8 @@ talos-cli clear-stop
 ```
 
 `stop` latches the agent's software stop, even while another client holds the
-control session: the agent publishes a hold and refuses joint commands until
+control session: the agent publishes a hold and refuses joint commands and
+[service calls](#service-calls) not marked `allowed_while_stopped` until
 `clear-stop`. It prints what the agent did and exits non-zero if the agent did
 not confirm the latch, or latched but could not publish the hold. The message
 says which. `clear-stop` causes no motion and restores no control session. It
@@ -132,7 +154,8 @@ needs the [`control` role](../configuration/agent-config.md#client-roles); `stop
 does not.
 
 This is **not an e-stop**: it does nothing if the agent, the network or the
-computer is down, and only affects joint commands sent through Talos. See
+computer is down, and only affects joint commands and service calls sent through
+Talos. See
 [Limits Of The Software Stop](../features/joint-control.md#limits-of-the-software-stop).
 
 ## JSON Output
@@ -146,6 +169,7 @@ tools such as `jq`:
 | `list-nodes` | one array of `{name, namespace, publishers, subscribers, services}` |
 | `list-params`, `get-param` | one array of `{name, type, value, description, read_only, range}` |
 | `echo` | one `{topic, stamp: {sec, nanosec}, data}` object per line per message |
+| `call` | the service response as one object |
 | `hz` | one `{topic, rate_hz, bandwidth_bps, latency_ms, expected_hz, status, dropped}` object per line per second |
 
 `set-param`, `graph`, `record`, `stop` and `clear-stop` ignore `--json`; errors still go to stderr

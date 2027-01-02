@@ -62,6 +62,23 @@ fn role_messages() {
 }
 
 #[test]
+fn service_call_messages() {
+    round_trip_request(&Request::CallService {
+        service: "/reset".into(),
+        request: r#"{"data": true}"#.into(),
+    });
+    round_trip_response(&Response::ServiceResult {
+        result: DynValue::Struct {
+            type_name: "std_srvs/srv/SetBool_Response".into(),
+            fields: vec![
+                ("success".into(), DynValue::Bool(true)),
+                ("message".into(), DynValue::String("ok".into())),
+            ],
+        },
+    });
+}
+
+#[test]
 fn request_set_joint_position() {
     round_trip_request(&Request::SetJointPosition {
         joint: "shoulder_pan".into(),

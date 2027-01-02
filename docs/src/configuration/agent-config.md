@@ -45,7 +45,7 @@ is the value `openssl x509 -in cert.pem -noout -fingerprint -sha256` prints.
 | Role | Can do |
 | --- | --- |
 | `observe` | List topics, nodes, poses and parameters; subscribe; read topic stats, endpoints, parameters, logger levels and the stop state; send the [software stop](../features/joint-control.md#software-stop). |
-| `control` | Everything in `observe`, plus control sessions, joint commands, poses, setting parameters and logger levels, and clearing the software stop. |
+| `control` | Everything in `observe`, plus control sessions, joint commands, poses, setting parameters and logger levels, calling [allow-listed services](#services), and clearing the software stop. |
 
 ```toml
 allowed_clients = ["sha256:<your workstation>"]
@@ -262,3 +262,28 @@ control, commands need a live control session; see
 `/robot_description` subscription with `qos = "transient_local"`, because the
 agent refuses commands until it knows the
 [joint limits](../features/joint-control.md#joint-limits).
+
+## Services
+
+Clients can only call services listed here; with no entries, every
+`talos-cli call` is refused:
+
+```toml
+[services."/lights"]
+type = "std_srvs/srv/SetBool"
+# Optional. Keep the service callable while the software stop is latched.
+allowed_while_stopped = true
+
+[services."/reset_odometry"]
+type = "std_srvs/srv/Trigger"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `type` | Required. One of the types compiled into the agent: `std_srvs/srv/Empty`, `std_srvs/srv/SetBool`, `std_srvs/srv/Trigger` or `example_interfaces/srv/AddTwoInts`. A call to a service of any other type returns an error. |
+| `allowed_while_stopped` | `true` lets clients call the service while the [software stop](../features/joint-control.md#software-stop) is latched. Default `false`. |
+
+Calling a service needs the [`control` role](#client-roles), but no control
+session: **service calls bypass the joint lease and the
+[joint limits](../features/joint-control.md#joint-limits)**. If a listed service
+moves the robot, its own node must keep that motion safe.

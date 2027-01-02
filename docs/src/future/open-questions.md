@@ -22,9 +22,14 @@ and compatibility.
 
 ## Services And Actions
 
-Topic observation is the first priority. Service and action proxying could make
-Talos more capable, but they would expand the protocol and UI model
-significantly.
+Clients can call [allow-listed services](../configuration/agent-config.md#services)
+of a few compiled-in types from the CLI. Still open:
+
+- Which service types should be compiled in next? rclrs has no dynamic service
+  client, so each one needs code in the agent.
+- Should the TUI call services?
+- Is action proxying worth it? It would expand the protocol and UI model
+  significantly.
 
 ## Documentation Versioning
 

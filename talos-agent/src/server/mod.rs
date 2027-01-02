@@ -11,6 +11,7 @@ mod parameters;
 #[cfg(feature = "quic")]
 mod quic;
 mod requests;
+mod services;
 mod uds;
 
 pub use control::{ControlHandle, start_control};
