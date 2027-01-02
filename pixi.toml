@@ -19,6 +19,7 @@ test = "cargo test --workspace"
 # RoboStack names ROS 2 packages `ros2-*`; the channel and this mutex pick the distro.
 ros2-distro-mutex = { version = "*", build = "lyrical*" }
 ros2-ros-base = ">=0.13.0,<0.14"
+ros2-example-interfaces = ">=0.14.1,<0.15"
 rust = ">=1.98.1,<1.99"
 pkg-config = ">=0.29.2,<0.30"
 # >=2: the clang config files add the env lib dir as an rpath on macOS.
