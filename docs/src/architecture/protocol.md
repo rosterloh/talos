@@ -54,6 +54,8 @@ Clients send `Request` values:
 - `ClearStop`
 - `GetStopState`
 - `GetRole`
+- `CallService { service, request }` (`request` is a JSON object; needs no control
+  session)
 
 Each request needs a [role](../configuration/agent-config.md#client-roles), given
 by `Request::required_role`. The agent answers a request above the client's role
@@ -83,9 +85,16 @@ The agent replies with `Response` values:
 - `StopLatched { hold_published, detail }`, the reply to `Stop`
 - `StopState { latched }`, the reply to `ClearStop` and `GetStopState`
 - `Role` (`Observe` or `Control`), the reply to `GetRole`
+- `ServiceResult { result }`, the reply to `CallService`. `result` is the service
+  response as a [`DynValue`](#dynvalue).
 
 The agent does not push the stop state; clients poll `GetStopState`. See
 [Software Stop](../features/joint-control.md#software-stop).
+
+The agent only calls [allow-listed services](../configuration/agent-config.md#services).
+It waits up to 5 seconds for the service to appear and 10 seconds for its
+response. After a response timeout the `Error` says the result is unknown: the
+service may still have run.
 
 UDS carries control responses and topic data on the same framed connection.
 Because that connection carries data for multiple topics, UDS topic frames keep

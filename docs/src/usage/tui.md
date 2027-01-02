@@ -56,7 +56,8 @@ once, without asking, from every tab and also inside help, prompts and editors.
 `Ctrl-R` followed by `y` clears it; any other key cancels.
 
 This is **not an e-stop**: it does nothing if the agent, the network or the
-computer is down, and only affects joint commands sent through Talos.
+computer is down, and only affects joint commands and service calls sent through
+Talos.
 
 The second header line starts with the state on every tab: `LATCHED`,
 `not latched`, or `unknown` when the agent does not answer. The TUI asks once a

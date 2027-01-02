@@ -19,8 +19,9 @@ issue tracker.
 
 - Add support for more common ROS 2 message types.
 - Explore generic message conversion instead of compiled-in conversions only.
-- Consider service and action proxying once topic observation and control are
-stable.
+- Add more compiled-in service types to
+  [`[services]`](../configuration/agent-config.md#services).
+- Consider action proxying once topic observation and control are stable.
 
 ## User Experience
 
