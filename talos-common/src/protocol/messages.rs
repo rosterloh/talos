@@ -70,6 +70,12 @@ pub enum Request {
     GetStopState,
     /// This connection's role. The agent refuses requests above it.
     GetRole,
+    /// Call an allow-listed service. `request` is the JSON the agent parses into
+    /// the service's compiled-in request type; see `[services]` in the config.
+    CallService {
+        service: String,
+        request: String,
+    },
 }
 
 impl Request {
@@ -97,7 +103,8 @@ impl Request {
             | Self::ExecutePose { .. }
             | Self::SetParameter { .. }
             | Self::SetLoggerLevel { .. }
-            | Self::ClearStop => Role::Control,
+            | Self::ClearStop
+            | Self::CallService { .. } => Role::Control,
         }
     }
 }
@@ -172,4 +179,8 @@ pub enum Response {
     },
     /// Reply to `GetRole`.
     Role(Role),
+    /// Reply to `CallService`: the service response as a `DynValue` tree.
+    ServiceResult {
+        result: DynValue,
+    },
 }

@@ -45,7 +45,7 @@ pub async fn run<C: ProtocolClient>(
     Ok(())
 }
 
-fn print_dynvalue(value: &DynValue, indent: usize) {
+pub(crate) fn print_dynvalue(value: &DynValue, indent: usize) {
     let pad = "  ".repeat(indent);
     match value {
         DynValue::Bool(v) => println!("{pad}{v}"),

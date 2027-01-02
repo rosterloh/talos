@@ -67,6 +67,7 @@ fn test_config(topic: &str, qos: QosProfile) -> Arc<AgentConfig> {
         control: None,
         diagnostics: None,
         poses: HashMap::new(),
+        services: HashMap::new(),
     })
 }
 

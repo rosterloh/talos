@@ -5921,6 +5921,7 @@ dependencies = [
  "ros-env",
  "rosidl_runtime_rs",
  "serde",
+ "serde_json",
  "talos-common",
  "tempfile",
  "tokio",

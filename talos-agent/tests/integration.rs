@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use talos_common::config::{
-    AgentConfig, ControlConfig, ControlMethod, QosProfile, SubscriptionConfig, TransportSettings,
-    UdsTransportConfig,
+    AgentConfig, ControlConfig, ControlMethod, QosProfile, ServiceConfig, SubscriptionConfig,
+    TransportSettings, UdsTransportConfig,
 };
 use talos_common::protocol::messages::{Request, Response};
 use talos_common::protocol::types::{DynValue, ParamRange, ParamValue, Timestamp};
@@ -91,6 +91,17 @@ fn test_config_uds(socket_path: &str) -> Arc<AgentConfig> {
                 HashMap::from([("joint_a".to_string(), 0.0), ("joint_b".to_string(), 1.0)]),
             );
             poses
+        },
+        services: {
+            let mut services = HashMap::new();
+            services.insert(
+                "/add_two_ints".to_string(),
+                ServiceConfig {
+                    msg_type: "example_interfaces/srv/AddTwoInts".to_string(),
+                    allowed_while_stopped: false,
+                },
+            );
+            services
         },
     })
 }
@@ -547,6 +558,161 @@ async fn uds_logger_level_round_trip_against_live_node() {
     }
 }
 
+// ── #99: calling allow-listed services ──────────────────────────────────────
+
+/// A service the agent's allow-list does not name is refused before any client
+/// is created or any service is contacted.
+#[tokio::test]
+async fn uds_call_service_outside_allow_list_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let path = dir
+        .path()
+        .join("call_not_allowed.sock")
+        .to_string_lossy()
+        .into_owned();
+
+    let config = test_config_uds(&path);
+    spawn_uds_server(config).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    let response = client
+        .request(Request::CallService {
+            service: "/not_allow_listed".to_string(),
+            request: "{}".to_string(),
+        })
+        .await
+        .unwrap();
+
+    match response {
+        Response::Error(msg) => assert!(
+            msg.contains("allow-list"),
+            "expected an allow-list refusal, got: {msg}"
+        ),
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
+/// An allow-listed service whose request the compiled-in type cannot accept is
+/// refused by the agent's parser before anything is sent over DDS.
+#[tokio::test]
+async fn uds_call_service_with_bad_request_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let path = dir
+        .path()
+        .join("call_bad_request.sock")
+        .to_string_lossy()
+        .into_owned();
+
+    let config = test_config_uds(&path);
+    spawn_uds_server(config).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    // "/add_two_ints" is allow-listed as example_interfaces/srv/AddTwoInts, but
+    // field 'b' is missing, so the agent must refuse the request itself.
+    let response = client
+        .request(Request::CallService {
+            service: "/add_two_ints".to_string(),
+            request: r#"{"a": 20}"#.to_string(),
+        })
+        .await
+        .unwrap();
+
+    match response {
+        Response::Error(msg) => assert!(
+            msg.contains("field 'b'"),
+            "expected a request-validation error, got: {msg}"
+        ),
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
+/// End-to-end service call against a live ROS 2 node whose handler outlives the
+/// agent's call timeout: the agent must report the timeout and state that the
+/// result is unknown, because the service may still have run.
+#[tokio::test]
+async fn uds_call_service_timeout_reports_unknown_result() {
+    use rclrs::CreateBasicExecutor;
+    use ros_env::std_srvs;
+
+    const SERVICE: &str = "/talos_service_timeout_test/slow_set_bool";
+
+    // The rclrs context, executor and node live on the spin thread; the
+    // executor blocks in `spin`, so it must not run on the async runtime. The
+    // service handler sleeps past the agent's call timeout.
+    let (node_tx, node_rx) = std::sync::mpsc::channel::<rclrs::Node>();
+    std::thread::spawn(move || {
+        let context = rclrs::Context::default_from_env().expect("rclrs context");
+        let mut executor = context.create_basic_executor();
+        let node = executor
+            .create_node("talos_service_timeout_test")
+            .expect("create node");
+        let _slow = node
+            .create_service::<std_srvs::srv::SetBool, _>(
+                SERVICE,
+                |req: std_srvs::srv::SetBool_Request| {
+                    std::thread::sleep(Duration::from_secs(15));
+                    std_srvs::srv::SetBool_Response {
+                        success: true,
+                        message: format!("data={}", req.data),
+                    }
+                },
+            )
+            .expect("create slow service");
+        node_tx.send(Arc::clone(&node)).expect("send node handle");
+        executor.spin(rclrs::SpinOptions::default());
+    });
+    let node = node_rx.recv().expect("receive node handle");
+
+    let dir = TempDir::new().unwrap();
+    let path = dir
+        .path()
+        .join("call_timeout.sock")
+        .to_string_lossy()
+        .into_owned();
+    let mut config = (*test_config_uds(&path)).clone();
+    config.services.insert(
+        SERVICE.to_string(),
+        ServiceConfig {
+            msg_type: "std_srvs/srv/SetBool".to_string(),
+            allowed_while_stopped: false,
+        },
+    );
+    let config = Arc::new(config);
+
+    let graph: GraphHandle = Arc::new(Mutex::new(Some(node)));
+    tokio::spawn(async move {
+        let _ = talos_agent::server::run(
+            config,
+            make_router(),
+            make_joint_publisher(),
+            graph,
+            make_control(),
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    let response = client
+        .request(Request::CallService {
+            service: SERVICE.to_string(),
+            request: r#"{"data": true}"#.to_string(),
+        })
+        .await
+        .unwrap();
+
+    match response {
+        Response::Error(msg) => {
+            assert!(msg.contains("timed out"), "expected a timeout, got: {msg}");
+            assert!(
+                msg.contains("unknown"),
+                "the timeout must state the result is unknown, got: {msg}"
+            );
+        }
+        other => panic!("unexpected response: {other:?}"),
+    }
+}
+
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_list_poses_returns_configured_poses() {
@@ -639,6 +805,7 @@ async fn quic_client_subscribes_and_receives_data() {
         control: None,
         diagnostics: None,
         poses: Default::default(),
+        services: Default::default(),
     });
 
     let router = make_router();
@@ -718,6 +885,7 @@ async fn quic_client_receives_frames_above_8_mib() {
         control: None,
         diagnostics: None,
         poses: Default::default(),
+        services: Default::default(),
     });
 
     let router = make_router();
@@ -795,6 +963,7 @@ async fn dual_mode_agent_serves_uds_and_quic() {
         control: None,
         diagnostics: None,
         poses: Default::default(),
+        services: Default::default(),
     });
 
     let router = make_router();

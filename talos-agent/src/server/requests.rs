@@ -11,6 +11,7 @@ use super::control::{
 use super::graph::{list_nodes, list_topics, topic_endpoints};
 use super::logger_levels::{get_logger_level, set_logger_level};
 use super::parameters::{get_parameters, list_parameters, set_parameter};
+use super::services::call_service;
 use crate::router::ClientId;
 use crate::{GraphHandle, JointPublisher};
 
@@ -137,6 +138,9 @@ pub(super) async fn handle_control_request(
             logger,
             level,
         } => set_logger_level(node, logger, *level, graph_handle).await,
+        Request::CallService { service, request } => {
+            call_service(service, request, config, graph_handle, control).await
+        }
         _ => Response::Error("unexpected request".into()),
     }
 }

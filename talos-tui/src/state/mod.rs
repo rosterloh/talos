@@ -352,7 +352,8 @@ impl AppState {
             | Response::ControlSession { .. }
             | Response::StopLatched { .. }
             | Response::StopState { .. }
-            | Response::Role(_) => {}
+            | Response::Role(_)
+            | Response::ServiceResult { .. } => {}
             Response::TopicStats(stats) => self.handle_topic_stats(stats),
             Response::TopicEndpoints {
                 topic,
