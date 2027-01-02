@@ -50,6 +50,7 @@ it can load a URDF file or connect to an agent and animate the model from
 3. Each ROS 2 message is converted to a transport-neutral `DynValue`.
 4. Client tools connect to the agent and explicitly subscribe to topics.
 5. The router forwards topic data only to clients subscribed to that topic.
+   A new subscriber to a `transient_local` topic first gets its latest message.
 
 ## Important Boundaries
 

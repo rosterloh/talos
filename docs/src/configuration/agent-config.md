@@ -168,7 +168,7 @@ type = "geometry_msgs/msg/Twist"
 [[subscriptions]]
 topic = "/robot_description"
 type = "std_msgs/msg/String"
-qos = "transient_local"  # published once; also reaches an agent started later
+qos = "transient_local"  # published once; also reaches agents and clients started later
 
 [[subscriptions]]
 topic = "/joint_states"

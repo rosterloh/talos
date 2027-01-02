@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use talos_common::config::{QosProfile, SubscriptionConfig};
 use talos_common::protocol::messages::Response;
 use talos_common::protocol::types::{DynValue, Timestamp, TopicStats, TopicStatus};
 use tokio::sync::mpsc;
@@ -32,8 +33,10 @@ pub struct TopicRouter {
     next_id: ClientId,
     stats: HashMap<String, TopicCounter>,
     window_start: Instant,
-    /// Latest value and arrival time of the topics named by [`Self::keep_latest`].
-    latest: HashMap<String, Option<(DynValue, Instant)>>,
+    /// Latest `TopicData` and arrival time of the topics named by [`Self::keep_latest`].
+    latest: HashMap<String, Option<(Response, Instant)>>,
+    /// The `latest` topics that [`Self::subscribe`] also sends to new subscribers.
+    replayed: HashSet<String>,
     /// Joint limits from the latest URDF, once [`Self::track_limits`] is called.
     limits: Option<CommandLimits>,
 }
@@ -88,6 +91,15 @@ struct ClientEntry {
     dropped: HashMap<String, u64>,
 }
 
+impl ClientEntry {
+    /// Queue a frame for the client, or count it as dropped if the queue is full.
+    fn deliver(&mut self, topic: &str, frame: &Response) {
+        if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(frame.clone()) {
+            *self.dropped.entry(topic.to_string()).or_default() += 1;
+        }
+    }
+}
+
 impl TopicRouter {
     pub fn new() -> Self {
         Self {
@@ -96,8 +108,28 @@ impl TopicRouter {
             stats: HashMap::new(),
             window_start: Instant::now(),
             latest: HashMap::new(),
+            replayed: HashSet::new(),
             limits: None,
         }
+    }
+
+    /// A router with the rate checks and late-subscriber replay that the
+    /// configured subscriptions ask for.
+    pub fn for_subscriptions(subscriptions: &[SubscriptionConfig]) -> Self {
+        let mut router = Self::new();
+        for sub in subscriptions {
+            if let Some(hz) = sub.expected_hz {
+                router.set_expected_rate(&sub.topic, hz, sub.rate_tolerance_pct);
+            }
+            if let Some(ms) = sub.max_gap_ms {
+                router.set_max_gap(&sub.topic, ms);
+            }
+            if matches!(sub.qos, QosProfile::TransientLocal) {
+                router.keep_latest(&sub.topic);
+                router.replayed.insert(sub.topic.clone());
+            }
+        }
+        router
     }
 
     /// Register a new client and return its ID and the channel it should receive
@@ -122,11 +154,17 @@ impl TopicRouter {
         self.clients.remove(&id);
     }
 
-    /// Add topics to a client's subscription set.
+    /// Add topics to a client's subscription set, and queue the latest message
+    /// of each newly added `transient_local` topic for the client.
     pub fn subscribe(&mut self, id: ClientId, topics: impl IntoIterator<Item = String>) {
         if let Some(entry) = self.clients.get_mut(&id) {
             for t in topics {
-                entry.subscriptions.insert(t);
+                if entry.subscriptions.insert(t.clone())
+                    && self.replayed.contains(&t)
+                    && let Some(Some((message, _))) = self.latest.get(&t)
+                {
+                    entry.deliver(&t, message);
+                }
             }
         }
     }
@@ -166,7 +204,7 @@ impl TopicRouter {
                 counter.latency_samples += 1;
             }
             if let Some(slot) = self.latest.get_mut(topic) {
-                *slot = Some((data.clone(), now));
+                *slot = Some((response.clone(), now));
             }
             if topic == URDF_TOPIC
                 && let Some(limits) = &mut self.limits
@@ -184,11 +222,8 @@ impl TopicRouter {
             }
 
             for entry in self.clients.values_mut() {
-                if entry.subscriptions.contains(topic.as_str())
-                    && let Err(mpsc::error::TrySendError::Full(_)) =
-                        entry.tx.try_send(response.clone())
-                {
-                    *entry.dropped.entry(topic.clone()).or_default() += 1;
+                if entry.subscriptions.contains(topic.as_str()) {
+                    entry.deliver(topic, response);
                 }
             }
         }
@@ -203,10 +238,10 @@ impl TopicRouter {
 
     /// Latest value of a [`Self::keep_latest`] topic, with when it arrived.
     pub fn latest(&self, topic: &str) -> Option<(&DynValue, Instant)> {
-        self.latest
-            .get(topic)?
-            .as_ref()
-            .map(|(value, at)| (value, *at))
+        match self.latest.get(topic)? {
+            Some((Response::TopicData { data, .. }, at)) => Some((data, *at)),
+            _ => None,
+        }
     }
 
     /// Keep [`Self::check_command`] up to date with every URDF that arrives.
@@ -396,6 +431,41 @@ mod tests {
 
         assert_eq!(router.latest("/joint_states").unwrap().0, &DynValue::I32(2));
         assert!(router.latest("/odom").is_none());
+    }
+
+    #[test]
+    fn replay_reaches_new_subscribers_once_and_leaves_stats_alone() {
+        let sub = |topic: &str, qos| SubscriptionConfig {
+            topic: topic.into(),
+            msg_type: "t".into(),
+            qos,
+            expected_hz: Some(1.0),
+            rate_tolerance_pct: None,
+            max_gap_ms: None,
+        };
+        let mut router = TopicRouter::for_subscriptions(&[
+            sub("/latched", QosProfile::TransientLocal),
+            sub("/default", QosProfile::Default),
+            sub("/sensor", QosProfile::SensorData),
+        ]);
+        // Kept for control, as `state_topic` is; that alone must not replay it.
+        router.keep_latest("/default");
+        for topic in ["/latched", "/default", "/sensor"] {
+            router.route(&data(topic, NO_STAMP, DynValue::I32(1)));
+            router.route(&data(topic, NO_STAMP, DynValue::I32(2)));
+        }
+        let counts = |r: &TopicRouter| (r.stats["/latched"].msgs, r.stats["/latched"].bytes);
+        let before = counts(&router);
+
+        let (id, mut rx) = router.register();
+        let topics = || ["/latched", "/default", "/sensor"].map(String::from);
+        router.subscribe(id, topics());
+        router.subscribe(id, topics());
+
+        let expected = data("/latched", NO_STAMP, DynValue::I32(2));
+        assert_eq!(rx.try_recv().unwrap(), expected);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(counts(&router), before);
     }
 
     fn data(topic: &str, stamp: Timestamp, data: DynValue) -> Response {

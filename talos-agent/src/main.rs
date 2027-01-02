@@ -66,16 +66,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let mut topic_router = TopicRouter::new();
-    for sub in &config.subscriptions {
-        if let Some(hz) = sub.expected_hz {
-            topic_router.set_expected_rate(&sub.topic, hz, sub.rate_tolerance_pct);
-        }
-        if let Some(ms) = sub.max_gap_ms {
-            topic_router.set_max_gap(&sub.topic, ms);
-        }
-    }
-    let router: RouterHandle = Arc::new(Mutex::new(topic_router));
+    let router: RouterHandle = Arc::new(Mutex::new(TopicRouter::for_subscriptions(
+        &config.subscriptions,
+    )));
     let joint_publisher: JointPublisher = Arc::new(Mutex::new(None));
     let graph_handle: GraphHandle = Arc::new(Mutex::new(None));
     let diagnostics_publisher: DiagnosticsPublisher = Arc::new(Mutex::new(None));

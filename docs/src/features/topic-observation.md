@@ -43,6 +43,12 @@ use even when the publisher uses reliable QoS.
 With `transient_local` the agent also receives messages published before it
 started. The publisher must be transient local too; a volatile one never matches.
 
+The agent also keeps the latest message of each `transient_local` topic and
+sends it to every client that subscribes, so a client that connects after
+`/robot_description` was published still gets it. Only the single latest
+message per topic is replayed, and replays don't count in the topic's rate or
+bandwidth. Topics with the other profiles are never replayed.
+
 ## Endpoint QoS
 
 When a topic delivers no data, the cause is usually a QoS mismatch. The topic

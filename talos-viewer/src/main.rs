@@ -256,6 +256,66 @@ fn robot_from_urdf(xml: &str) -> Result<Robot, Box<dyn std::error::Error>> {
     Ok(robot)
 }
 
+/// Apply one agent event to the state and the sliders. GPU-free; a new robot
+/// only drops the renderer, which the next frame rebuilds.
+fn apply_event(state: &mut State, joints: &VecModel<JointSlider>, event: live::Event) {
+    match event {
+        live::Event::Connected => {
+            state.connected = true;
+            state.problem = None;
+        }
+        live::Event::Disconnected(msg) => {
+            state.connected = false;
+            state.problem = Some(format!("disconnected: {msg} — reconnecting…"));
+        }
+        live::Event::RobotDescription(xml) => {
+            // A transient_local replay of the same description must not reset
+            // the model, but it does replace an invalid one.
+            if state.urdf.as_deref() == Some(xml.as_str()) {
+                state.problem = None;
+                return;
+            }
+            match robot_from_urdf(&xml) {
+                Ok(robot) => {
+                    state.problem = None;
+                    state.urdf = Some(xml);
+                    // Joint states need not name every joint of this robot.
+                    state.positions = initial_positions(&robot);
+                    state
+                        .positions
+                        .extend(state.latest_positions.clone().unwrap_or_default());
+                    state.camera = initial_camera(&robot, &state.positions);
+                    state.renderer = None;
+                    joints.set_vec(sliders(&robot, &state.positions));
+                    state.robot = Some(robot);
+                }
+                Err(e) => {
+                    state.problem = Some(format!("invalid {}: {e}", live::URDF_TOPIC));
+                }
+            }
+        }
+        live::Event::JointState(positions) => {
+            state.last_joint = Some(Instant::now());
+            // Merge, so a partial message keeps the other joints where they
+            // were, slider and pose alike.
+            state
+                .latest_positions
+                .get_or_insert_with(HashMap::new)
+                .extend(positions.iter().map(|(k, v)| (k.clone(), *v)));
+            state.positions.extend(positions);
+            for i in 0..joints.row_count() {
+                let Some(mut row) = joints.row_data(i) else {
+                    continue;
+                };
+                if let Some(q) = state.positions.get(row.name.as_str()) {
+                    row.value = *q as f32;
+                    joints.set_row_data(i, row);
+                }
+            }
+        }
+    }
+}
+
 /// The status line in live mode.
 fn current_status(state: &State) -> String {
     if let Some(p) = &state.problem {
@@ -455,65 +515,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut dirty = false;
                 while let Ok(event) = rx.try_recv() {
                     dirty = true;
-                    match event {
-                        live::Event::Connected => {
-                            state.connected = true;
-                            state.problem = None;
-                        }
-                        live::Event::Disconnected(msg) => {
-                            state.connected = false;
-                            state.problem = Some(format!("disconnected: {msg} — reconnecting…"));
-                        }
-                        live::Event::RobotDescription(xml) => {
-                            // A transient_local replay of the same description
-                            // must not reset the model.
-                            if state.urdf.as_deref() == Some(xml.as_str()) {
-                                continue;
-                            }
-                            match robot_from_urdf(&xml) {
-                                Ok(robot) => {
-                                    state.urdf = Some(xml);
-                                    state.positions = state
-                                        .latest_positions
-                                        .clone()
-                                        .unwrap_or_else(|| initial_positions(&robot));
-                                    state.robot = Some(robot);
-                                    state.camera = initial_camera(
-                                        state.robot.as_ref().unwrap(),
-                                        &state.positions,
-                                    );
-                                    state.renderer = None;
-                                    timer_joints.set_vec(sliders(
-                                        state.robot.as_ref().unwrap(),
-                                        &state.positions,
-                                    ));
-                                }
-                                Err(e) => {
-                                    state.problem =
-                                        Some(format!("invalid {}: {e}", live::URDF_TOPIC));
-                                }
-                            }
-                        }
-                        live::Event::JointState(positions) => {
-                            state.last_joint = Some(Instant::now());
-                            // Merge, so a partial message keeps the other
-                            // joints where they were, slider and pose alike.
-                            state
-                                .latest_positions
-                                .get_or_insert_with(HashMap::new)
-                                .extend(positions.iter().map(|(k, v)| (k.clone(), *v)));
-                            state.positions.extend(positions);
-                            for i in 0..timer_joints.row_count() {
-                                let Some(mut row) = timer_joints.row_data(i) else {
-                                    continue;
-                                };
-                                if let Some(q) = state.positions.get(row.name.as_str()) {
-                                    row.value = *q as f32;
-                                    timer_joints.set_row_data(i, row);
-                                }
-                            }
-                        }
-                    }
+                    apply_event(&mut state, &timer_joints, event);
                 }
                 let status = current_status(&state);
                 if status != state.shown {

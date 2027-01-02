@@ -4,6 +4,7 @@ use std::task::{Context, Poll, Waker};
 
 use futures_util::{SinkExt, StreamExt};
 use slint::wgpu_30::wgpu;
+use slint::{Model, VecModel};
 use talos_common::protocol::codec::BincodeCodec;
 use talos_common::protocol::hello::agent_handshake;
 use talos_common::protocol::messages::{Request, Response};
@@ -13,7 +14,10 @@ use talos_urdf::{Robot, Vec3};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::renderer::Renderer;
-use crate::{initial_camera, initial_positions, live, sliders};
+use crate::{
+    JointSlider, State, apply_event, current_status, initial_camera, initial_positions, live,
+    sliders,
+};
 
 /// wgpu's native futures complete on first poll, so no executor is needed.
 fn block_on<F: Future>(f: F) -> F::Output {
@@ -432,4 +436,86 @@ async fn session_delivers_description_and_joint_states() {
         .expect("no JointState event");
     assert_eq!(joints["j1"], 1.0);
     assert_eq!(joints["j2"], 0.5);
+}
+
+/// The live-mode state after connecting, before any frame.
+fn connected_state() -> State {
+    let mut state = State {
+        robot: None,
+        positions: HashMap::new(),
+        camera: initial_camera(&crate::demo_robot(), &HashMap::new()),
+        renderer: None,
+        gpu: None,
+        live: true,
+        urdf: None,
+        latest_positions: None,
+        last_joint: None,
+        connected: false,
+        problem: None,
+        shown: String::new(),
+    };
+    apply_event(&mut state, &VecModel::default(), live::Event::Connected);
+    state
+}
+
+fn slider_values(joints: &VecModel<JointSlider>) -> Vec<(String, f32)> {
+    joints
+        .iter()
+        .map(|j| (j.name.to_string(), j.value))
+        .collect()
+}
+
+#[test]
+fn joints_missing_from_an_earlier_joint_state_start_at_their_initial_value() {
+    // j3's range excludes zero, so its initial value is its lower limit.
+    let urdf = LIVE_URDF.replace(
+        "</robot>",
+        r#"<link name="d"/><joint name="j3" type="prismatic"><parent link="c"/><child link="d"/>
+           <limit lower="0.5" upper="1" effort="1" velocity="1"/></joint></robot>"#,
+    );
+    let mut state = connected_state();
+    let joints = VecModel::default();
+    let partial = live::Event::JointState(HashMap::from([("j1".into(), 1.0)]));
+    apply_event(&mut state, &joints, partial);
+    // First description, then one that adds a joint.
+    for (xml, expected) in [
+        (LIVE_URDF, vec![("j1", 1.0), ("j2", 0.0)]),
+        (&urdf, vec![("j1", 1.0), ("j2", 0.0), ("j3", 0.5)]),
+    ] {
+        apply_event(
+            &mut state,
+            &joints,
+            live::Event::RobotDescription(xml.into()),
+        );
+        let expected: Vec<_> = expected.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        assert_eq!(slider_values(&joints), expected);
+    }
+}
+
+#[test]
+fn status_recovers_after_an_invalid_description() {
+    let mut state = connected_state();
+    let joints = VecModel::default();
+    let describe = |xml: &str| live::Event::RobotDescription(xml.into());
+    let other = LIVE_URDF.replace("name=\"r\"", "name=\"other\"");
+
+    apply_event(&mut state, &joints, describe(LIVE_URDF));
+    assert!(current_status(&state).starts_with("stale"));
+    apply_event(
+        &mut state,
+        &joints,
+        live::Event::JointState(HashMap::from([("j1".into(), 1.0)])),
+    );
+    assert_eq!(current_status(&state), "live");
+
+    // The unchanged description clears the problem, and so does a new one.
+    for valid in [LIVE_URDF, &other] {
+        apply_event(&mut state, &joints, describe("<not-a-robot"));
+        assert!(current_status(&state).starts_with("invalid /robot_description"));
+        apply_event(&mut state, &joints, describe(valid));
+        assert_eq!(current_status(&state), "live");
+    }
+
+    state.last_joint = std::time::Instant::now().checked_sub(live::STALE_AFTER);
+    assert!(current_status(&state).starts_with("stale"));
 }
