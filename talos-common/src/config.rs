@@ -532,6 +532,23 @@ mod tests {
     }
 
     #[test]
+    fn services_parse_and_default_to_refused_while_stopped() {
+        let config: AgentConfig = toml::from_str(
+            "[services.\"/reset\"]\ntype = \"std_srvs/srv/Trigger\"\n\
+             [services.\"/lights\"]\ntype = \"std_srvs/srv/SetBool\"\nallowed_while_stopped = true\n",
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.services.len(), 2);
+        assert_eq!(config.services["/reset"].msg_type, "std_srvs/srv/Trigger");
+        assert!(!config.services["/reset"].allowed_while_stopped);
+        assert!(config.services["/lights"].allowed_while_stopped);
+
+        let config: AgentConfig = toml::from_str("").unwrap();
+        assert!(config.services.is_empty());
+    }
+
+    #[test]
     fn non_positive_expected_hz_is_rejected() {
         let config: AgentConfig = toml::from_str(
             "[[subscriptions]]\ntopic = \"/scan\"\ntype = \"t\"\nexpected_hz = 0.0\n",
