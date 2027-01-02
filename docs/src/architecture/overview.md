@@ -22,6 +22,7 @@ flowchart LR
     CLI -->|"uses"| Common
     TUI -->|"uses"| Common
     Viewer -->|"uses"| URDF
+    Viewer -->|"uses"| Common
     Agent -->|"uses"| Common
     Agent -->|"links to"| ROS
 ```
@@ -39,7 +40,8 @@ protocol and a reachable agent.
 
 `talos-urdf` turns a URDF into a renderer-agnostic scene with no GPU, windowing
 or ROS 2 dependency. `talos-viewer` draws it with wgpu inside a Slint window;
-it is standalone for now and does not connect to an agent.
+it can load a URDF file or connect to an agent and animate the model from
+`/joint_states` through `talos-common`'s client session.
 
 ## Data Flow
 
@@ -48,6 +50,7 @@ it is standalone for now and does not connect to an agent.
 3. Each ROS 2 message is converted to a transport-neutral `DynValue`.
 4. Client tools connect to the agent and explicitly subscribe to topics.
 5. The router forwards topic data only to clients subscribed to that topic.
+   A new subscriber to a `transient_local` topic first gets its latest message.
 
 ## Important Boundaries
 

@@ -867,6 +867,146 @@ async fn dual_mode_agent_serves_uds_and_quic() {
     assert_eq!(t_quic, "/odom");
 }
 
+// ── Late subscribers get the latest transient_local message ──────────────────
+
+const LATCHED: &str = "/robot_description";
+
+/// [`test_config_uds`] plus a `transient_local` `/robot_description`.
+fn latched_config(socket_path: &str) -> AgentConfig {
+    let mut config = (*test_config_uds(socket_path)).clone();
+    config.subscriptions.push(SubscriptionConfig {
+        topic: LATCHED.into(),
+        msg_type: "std_msgs/msg/String".into(),
+        qos: QosProfile::TransientLocal,
+        expected_hz: None,
+        rate_tolerance_pct: None,
+        max_gap_ms: None,
+    });
+    config
+}
+
+/// A router set up as the binary does, after `/odom` and two URDFs arrived.
+async fn router_with_earlier_messages(config: &AgentConfig) -> RouterHandle {
+    let router = Arc::new(Mutex::new(TopicRouter::for_subscriptions(
+        &config.subscriptions,
+    )));
+    inject(&router, "/odom");
+    for (sec, xml) in [(1, "<old/>"), (2, CONTROL_URDF)] {
+        router.lock().await.route(&Response::TopicData {
+            topic: LATCHED.into(),
+            type_name: "std_msgs/msg/String".into(),
+            stamp: Timestamp { sec, nanosec: 0 },
+            data: DynValue::String(xml.into()),
+        });
+    }
+    router
+}
+
+/// Subscribing to both topics must deliver the latest URDF and no `/odom`.
+async fn expect_urdf_replay_only(client: &mut impl ProtocolClient) {
+    client
+        .subscribe(&["/odom".to_string(), LATCHED.to_string()])
+        .await
+        .unwrap();
+    let (topic, frame) = tokio::time::timeout(Duration::from_secs(2), client.recv_data())
+        .await
+        .expect("the latched message was not replayed")
+        .unwrap();
+    assert_eq!(topic, LATCHED);
+    assert_eq!(frame.stamp, Timestamp { sec: 2, nanosec: 0 });
+    assert_eq!(frame.data, DynValue::String(CONTROL_URDF.into()));
+    let more = tokio::time::timeout(Duration::from_millis(200), client.recv_data()).await;
+    assert!(more.is_err(), "unexpected replay: {more:?}");
+}
+
+#[tokio::test]
+async fn uds_late_subscriber_gets_the_latched_message() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("late.sock").to_string_lossy().into_owned();
+    let config = Arc::new(latched_config(&path));
+    let router = router_with_earlier_messages(&config).await;
+    tokio::spawn(async move {
+        let _ = talos_agent::server::run(
+            config,
+            router,
+            make_joint_publisher(),
+            make_graph_handle(),
+            make_control(),
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    expect_urdf_replay_only(&mut client).await;
+}
+
+#[cfg(feature = "quic")]
+#[tokio::test]
+async fn quic_late_subscriber_gets_the_latched_message() {
+    use talos_common::session::QuicProtocolClient;
+    use talos_common::transport::quic::QuicTransport;
+
+    let (_certs, quic_config, quic_settings) = quic_credentials();
+    let endpoint = QuicTransport::bind(&quic_config).await.unwrap();
+    let addr = endpoint.local_addr().unwrap().to_string();
+    let mut config = latched_config("unused");
+    config.transport.quic = Some(quic_config);
+    let config = Arc::new(config);
+    let router = router_with_earlier_messages(&config).await;
+    tokio::spawn(async move {
+        let connection = endpoint.accept().await.unwrap().await.unwrap();
+        talos_agent::server::handle_quic_client(
+            connection,
+            config,
+            router,
+            make_joint_publisher(),
+            make_graph_handle(),
+            make_control(),
+        )
+        .await;
+    });
+
+    let mut client = QuicProtocolClient::connect(&addr, &quic_settings)
+        .await
+        .unwrap();
+    expect_urdf_replay_only(&mut client).await;
+}
+
+/// A default-QoS topic delivers only what arrives after the subscription.
+#[tokio::test]
+async fn uds_default_qos_topic_is_not_replayed() {
+    let dir = TempDir::new().unwrap();
+    let path = dir
+        .path()
+        .join("volatile.sock")
+        .to_string_lossy()
+        .into_owned();
+    let config = Arc::new(latched_config(&path));
+    let router = router_with_earlier_messages(&config).await;
+    let served = Arc::clone(&router);
+    tokio::spawn(async move {
+        let _ = talos_agent::server::run(
+            config,
+            served,
+            make_joint_publisher(),
+            make_graph_handle(),
+            make_control(),
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    client.subscribe(&["/odom".to_string()]).await.unwrap();
+    inject_value(&router, "/odom", DynValue::I32(2));
+    let (_, frame) = tokio::time::timeout(Duration::from_secs(2), client.recv_data())
+        .await
+        .expect("timed out waiting for /odom")
+        .unwrap();
+    assert_eq!(frame.data, DynValue::I32(2));
+}
+
 // ── 8.4: Unsubscribe closes data delivery ────────────────────────────────────
 
 /// After unsubscribing, the client should not receive further frames for

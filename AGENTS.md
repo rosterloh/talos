@@ -77,14 +77,14 @@ talos-tui ──► talos-common ◄── talos-agent ──► rclrs / ROS 2
 
 **talos-urdf** — Renderer-agnostic URDF scene (kinematic tree, FK by joint name, primitive tessellation). No GPU or ROS 2 dependency.
 
-**talos-viewer** — Slint 1.19 3D URDF viewer; renders `talos-urdf` with wgpu 30 into a texture (`unstable-wgpu-30`). Standalone for now.
+**talos-viewer** — Slint 1.19 3D URDF viewer; renders `talos-urdf` with wgpu 30 into a texture (`unstable-wgpu-30`). Opens a URDF file, or shows the live robot from an agent (`live.rs`); it never commands joints.
 
 ## Key Design Patterns
 
 - **ROS 2 isolation**: Only `talos-agent` depends on rclrs. Client tools work without any ROS 2 installation.
 - **`DynValue` tree**: ROS 2 messages are converted to a generic `DynValue` enum in the agent, so clients need no message type definitions.
 - **Explicit subscriptions**: Clients send `Subscribe { topics }` after connecting; the `TopicRouter` only delivers data for subscribed topics.
-- **Feature-gated QUIC**: `talos-common`, `talos-agent`, `talos-cli` and `talos-tui` accept a `quic` Cargo feature. Without it, only UDS transport is compiled.
+- **Feature-gated QUIC**: `talos-common`, `talos-agent`, `talos-cli`, `talos-tui` and `talos-viewer` accept a `quic` Cargo feature. Without it, only UDS transport is compiled.
 
 ## Config Format (TOML)
 

@@ -5995,9 +5995,15 @@ name = "talos-viewer"
 version = "1.0.1"
 dependencies = [
  "bytemuck",
+ "clap",
  "fontique",
+ "futures-util",
  "slint",
+ "talos-common",
  "talos-urdf",
+ "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

@@ -2,11 +2,22 @@ use std::collections::HashMap;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
+use futures_util::{SinkExt, StreamExt};
 use slint::wgpu_30::wgpu;
-use talos_urdf::Robot;
+use slint::{Model, VecModel};
+use talos_common::protocol::codec::BincodeCodec;
+use talos_common::protocol::hello::agent_handshake;
+use talos_common::protocol::messages::{Request, Response};
+use talos_common::protocol::types::{DynValue, Timestamp, TopicSub};
+use talos_common::session::uds::UdsProtocolClient;
+use talos_urdf::{Robot, Vec3};
+use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::renderer::Renderer;
-use crate::{initial_camera, initial_positions, sliders};
+use crate::{
+    JointSlider, State, apply_event, current_status, initial_camera, initial_positions, live,
+    sliders,
+};
 
 /// wgpu's native futures complete on first poll, so no executor is needed.
 fn block_on<F: Future>(f: F) -> F::Output {
@@ -226,4 +237,285 @@ fn limits_that_collapse_in_f32_lock_the_joint() {
             "{lower}..{upper}"
         );
     }
+}
+
+/// A two-link arm: b sits 1 m along x from a via a z-axis revolute j1, and c
+/// sits 1 m along y from b via a z-axis continuous j2.
+const LIVE_URDF: &str = r#"<robot name="r">
+  <link name="a"/><link name="b"/><link name="c"/>
+  <joint name="j1" type="revolute"><parent link="a"/><child link="b"/>
+    <origin xyz="1 0 0"/><axis xyz="0 0 1"/>
+    <limit lower="-3.2" upper="3.2" effort="1" velocity="1"/></joint>
+  <joint name="j2" type="continuous"><parent link="b"/><child link="c"/>
+    <origin xyz="0 1 0"/><axis xyz="0 0 1"/></joint>
+</robot>"#;
+
+/// A JointState frame in the DynValue shape the agent's bridge produces, with
+/// the given name/position order.
+fn joint_state_msg(names: &[&str], positions: &[f64]) -> DynValue {
+    DynValue::Struct {
+        type_name: "JointState".into(),
+        fields: vec![
+            (
+                "name".into(),
+                DynValue::Array(
+                    names
+                        .iter()
+                        .map(|n| DynValue::String((*n).to_owned()))
+                        .collect(),
+                ),
+            ),
+            (
+                "position".into(),
+                DynValue::Array(positions.iter().map(|&v| DynValue::F64(v)).collect()),
+            ),
+        ],
+    }
+}
+
+fn link_at(robot: &Robot, poses: &[talos_urdf::Mat4], name: &str) -> Vec3 {
+    let i = robot
+        .links()
+        .iter()
+        .position(|l| l == name)
+        .unwrap_or_else(|| panic!("no link {name}"));
+    poses[i].w_axis.truncate()
+}
+
+#[test]
+fn joint_states_match_by_name_not_message_order() {
+    let robot = Robot::from_urdf_str(LIVE_URDF).unwrap();
+    // The message lists the joints in the opposite order to the URDF.
+    let msg = joint_state_msg(&["j2", "j1"], &[0.5, 1.0]);
+    let positions = live::joint_positions(&msg).unwrap();
+    assert_eq!(positions["j1"], 1.0);
+    assert_eq!(positions["j2"], 0.5);
+
+    let poses = robot.link_poses(&positions);
+    // b: 1 m along x from a; the angle only turns it, it does not move it.
+    assert!(link_at(&robot, &poses, "b").abs_diff_eq(Vec3::X, 1e-6));
+    // c: b plus rotZ(1.0) applied to (0, 1, 0). Matching by index instead
+    // would swap the angles and land c at about (0.52, 0.88, 0).
+    let expected = Vec3::new(1.0 - 1.0f32.sin(), 1.0f32.cos(), 0.0);
+    assert!(
+        link_at(&robot, &poses, "c").abs_diff_eq(expected, 1e-6),
+        "c at {}",
+        link_at(&robot, &poses, "c")
+    );
+}
+
+#[test]
+fn unknown_joint_names_are_kept_but_change_no_pose() {
+    let robot = Robot::from_urdf_str(LIVE_URDF).unwrap();
+    let msg = joint_state_msg(&["j1", "gripper_roll", "j2"], &[1.0, 9.9, 0.5]);
+    let positions = live::joint_positions(&msg).unwrap();
+    assert_eq!(positions.len(), 3);
+    let poses = robot.link_poses(&positions);
+    assert!(
+        link_at(&robot, &poses, "c")
+            .abs_diff_eq(Vec3::new(1.0 - 1.0f32.sin(), 1.0f32.cos(), 0.0), 1e-6)
+    );
+}
+
+#[test]
+fn malformed_joint_state_frames_are_errors() {
+    // One name short of the positions.
+    assert!(live::joint_positions(&joint_state_msg(&["j1"], &[0.0, 1.0])).is_err());
+    // A position that is not a number.
+    let msg = DynValue::Struct {
+        type_name: "JointState".into(),
+        fields: vec![
+            (
+                "name".into(),
+                DynValue::Array(vec![DynValue::String("j1".into())]),
+            ),
+            (
+                "position".into(),
+                DynValue::Array(vec![DynValue::String("x".into())]),
+            ),
+        ],
+    };
+    assert!(live::joint_positions(&msg).is_err());
+    // No fields at all.
+    let msg = DynValue::Struct {
+        type_name: "JointState".into(),
+        fields: vec![],
+    };
+    assert!(live::joint_positions(&msg).is_err());
+}
+
+/// A minimal agent: handshake, one subscribe, then a `/robot_description` and
+/// a `/joint_states` frame. With `keep_open` it stays connected and keeps
+/// sending joint states, like a live agent would.
+fn spawn_mock_agent(socket_path: String, keep_open: bool) {
+    let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                return;
+            };
+            let (mut r, mut w) = stream.into_split();
+            if agent_handshake(&mut r, &mut w).await.is_err() {
+                continue;
+            }
+            let mut reader = FramedRead::new(r, BincodeCodec::<Request>::new());
+            let mut writer = FramedWrite::new(w, BincodeCodec::<Response>::new());
+            while let Some(Ok(req)) = reader.next().await {
+                let Request::Subscribe { topics } = req else {
+                    continue;
+                };
+                let subs: Vec<TopicSub> = topics
+                    .iter()
+                    .map(|t| TopicSub {
+                        topic: t.clone(),
+                        type_name: String::new(),
+                    })
+                    .collect();
+                let _ = writer.send(Response::Subscribed { topics: subs }).await;
+                let _ = writer
+                    .send(Response::TopicData {
+                        topic: live::URDF_TOPIC.into(),
+                        type_name: "std_msgs/msg/String".into(),
+                        stamp: Timestamp { sec: 0, nanosec: 0 },
+                        data: DynValue::String(LIVE_URDF.into()),
+                    })
+                    .await;
+                let frame = || Response::TopicData {
+                    topic: live::JOINT_STATE_TOPIC.into(),
+                    type_name: "sensor_msgs/msg/JointState".into(),
+                    stamp: Timestamp { sec: 0, nanosec: 0 },
+                    data: joint_state_msg(&["j1", "j2"], &[1.0, 0.5]),
+                };
+                if !keep_open {
+                    let _ = writer.send(frame()).await;
+                    break; // close the connection
+                }
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    if writer.send(frame()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn drain(rx: &std::sync::mpsc::Receiver<live::Event>) -> Vec<live::Event> {
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
+    events
+}
+
+#[tokio::test]
+async fn session_delivers_description_and_joint_states() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("agent.sock").to_string_lossy().into_owned();
+    spawn_mock_agent(path.clone(), false);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let client = UdsProtocolClient::connect(&path).await.unwrap();
+    let result = live::session(client, &tx).await;
+    assert!(result.is_err(), "session ends when the agent closes");
+
+    let events = drain(&rx);
+    let urdf = events.iter().find_map(|e| match e {
+        live::Event::RobotDescription(xml) => Some(xml.clone()),
+        _ => None,
+    });
+    assert_eq!(urdf.as_deref(), Some(LIVE_URDF));
+    let joints = events
+        .iter()
+        .find_map(|e| match e {
+            live::Event::JointState(p) => Some(p.clone()),
+            _ => None,
+        })
+        .expect("no JointState event");
+    assert_eq!(joints["j1"], 1.0);
+    assert_eq!(joints["j2"], 0.5);
+}
+
+/// The live-mode state after connecting, before any frame.
+fn connected_state() -> State {
+    let mut state = State {
+        robot: None,
+        positions: HashMap::new(),
+        camera: initial_camera(&crate::demo_robot(), &HashMap::new()),
+        renderer: None,
+        gpu: None,
+        live: true,
+        urdf: None,
+        latest_positions: None,
+        last_joint: None,
+        connected: false,
+        problem: None,
+        shown: String::new(),
+    };
+    apply_event(&mut state, &VecModel::default(), live::Event::Connected);
+    state
+}
+
+fn slider_values(joints: &VecModel<JointSlider>) -> Vec<(String, f32)> {
+    joints
+        .iter()
+        .map(|j| (j.name.to_string(), j.value))
+        .collect()
+}
+
+#[test]
+fn joints_missing_from_an_earlier_joint_state_start_at_their_initial_value() {
+    // j3's range excludes zero, so its initial value is its lower limit.
+    let urdf = LIVE_URDF.replace(
+        "</robot>",
+        r#"<link name="d"/><joint name="j3" type="prismatic"><parent link="c"/><child link="d"/>
+           <limit lower="0.5" upper="1" effort="1" velocity="1"/></joint></robot>"#,
+    );
+    let mut state = connected_state();
+    let joints = VecModel::default();
+    let partial = live::Event::JointState(HashMap::from([("j1".into(), 1.0)]));
+    apply_event(&mut state, &joints, partial);
+    // First description, then one that adds a joint.
+    for (xml, expected) in [
+        (LIVE_URDF, vec![("j1", 1.0), ("j2", 0.0)]),
+        (&urdf, vec![("j1", 1.0), ("j2", 0.0), ("j3", 0.5)]),
+    ] {
+        apply_event(
+            &mut state,
+            &joints,
+            live::Event::RobotDescription(xml.into()),
+        );
+        let expected: Vec<_> = expected.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        assert_eq!(slider_values(&joints), expected);
+    }
+}
+
+#[test]
+fn status_recovers_after_an_invalid_description() {
+    let mut state = connected_state();
+    let joints = VecModel::default();
+    let describe = |xml: &str| live::Event::RobotDescription(xml.into());
+    let other = LIVE_URDF.replace("name=\"r\"", "name=\"other\"");
+
+    apply_event(&mut state, &joints, describe(LIVE_URDF));
+    assert!(current_status(&state).starts_with("stale"));
+    apply_event(
+        &mut state,
+        &joints,
+        live::Event::JointState(HashMap::from([("j1".into(), 1.0)])),
+    );
+    assert_eq!(current_status(&state), "live");
+
+    // The unchanged description clears the problem, and so does a new one.
+    for valid in [LIVE_URDF, &other] {
+        apply_event(&mut state, &joints, describe("<not-a-robot"));
+        assert!(current_status(&state).starts_with("invalid /robot_description"));
+        apply_event(&mut state, &joints, describe(valid));
+        assert_eq!(current_status(&state), "live");
+    }
+
+    state.last_joint = std::time::Instant::now().checked_sub(live::STALE_AFTER);
+    assert!(current_status(&state).starts_with("stale"));
 }
