@@ -38,16 +38,23 @@ pub(super) async fn call_service(
         ));
     };
 
-    if !cfg.allowed_while_stopped && control.lock().await.stop_latched() {
-        warn!(service = %service, "service call refused: software stop is latched");
-        return Response::Error(
-            "refused: the software stop is latched; clear it, or mark this service \
-             allowed_while_stopped"
-                .into(),
-        );
+    let stop_gate = (!cfg.allowed_while_stopped).then_some(control);
+    if let Some(control) = stop_gate
+        && control.lock().await.stop_latched()
+    {
+        return stop_refusal(service);
     }
 
-    call_typed(service, &cfg.msg_type, request, graph_handle).await
+    call_typed(service, &cfg.msg_type, request, graph_handle, stop_gate).await
+}
+
+fn stop_refusal(service: &str) -> Response {
+    warn!(service = %service, "service call refused: software stop is latched");
+    Response::Error(
+        "refused: the software stop is latched; clear it, or mark this service \
+         allowed_while_stopped"
+            .into(),
+    )
 }
 
 /// Parse the request into the compiled-in type named by `msg_type`, then call
@@ -57,6 +64,7 @@ async fn call_typed(
     msg_type: &str,
     request: &str,
     graph_handle: &GraphHandle,
+    stop_gate: Option<&ControlHandle>,
 ) -> Response {
     match msg_type {
         "example_interfaces/srv/AddTwoInts" => match parse_add_two_ints(request) {
@@ -65,6 +73,7 @@ async fn call_typed(
                     service,
                     req,
                     graph_handle,
+                    stop_gate,
                     add_two_ints_response_to_dynvalue,
                 )
                 .await
@@ -77,6 +86,7 @@ async fn call_typed(
                     service,
                     req,
                     graph_handle,
+                    stop_gate,
                     set_bool_response_to_dynvalue,
                 )
                 .await
@@ -89,6 +99,7 @@ async fn call_typed(
                     service,
                     req,
                     graph_handle,
+                    stop_gate,
                     trigger_response_to_dynvalue,
                 )
                 .await
@@ -101,6 +112,7 @@ async fn call_typed(
                     service,
                     req,
                     graph_handle,
+                    stop_gate,
                     empty_response_to_dynvalue,
                 )
                 .await
@@ -112,11 +124,13 @@ async fn call_typed(
 }
 
 /// Create (or reuse) the client for `service`, wait for a server, send
-/// `request` and await the response under [`SERVICE_CALL_TIMEOUT`].
+/// `request` and await the response under [`SERVICE_CALL_TIMEOUT`]. With a
+/// `stop_gate`, nothing is sent once its software stop is latched.
 async fn call_one<T>(
     service: &str,
     request: T::Request,
     graph_handle: &GraphHandle,
+    stop_gate: Option<&ControlHandle>,
     convert: impl FnOnce(&T::Response) -> DynValue,
 ) -> Response
 where
@@ -136,7 +150,19 @@ where
     if !wait_for_service(&client).await {
         return Response::Error(format!("service '{service}' is not available"));
     }
-    let promise = match client.call(request) {
+    let sent = {
+        // Held across the send so a stop during the wait above can't be overtaken,
+        // but not across the response: a slow service must not delay a stop.
+        let lease = match stop_gate {
+            Some(control) => Some(control.lock().await),
+            None => None,
+        };
+        if lease.as_ref().is_some_and(|l| l.stop_latched()) {
+            return stop_refusal(service);
+        }
+        client.call(request)
+    };
+    let promise = match sent {
         Ok(p) => p,
         Err(e) => return Response::Error(format!("service call failed: {e}")),
     };

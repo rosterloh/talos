@@ -713,6 +713,165 @@ async fn uds_call_service_timeout_reports_unknown_result() {
     }
 }
 
+/// Serve an agent whose graph is a live, spinning node, with `services` (name,
+/// `allowed_while_stopped`) allow-listed as `SetBool`. Returns the node.
+async fn spawn_service_agent(
+    path: &str,
+    node_name: &'static str,
+    services: &[(&str, bool)],
+) -> rclrs::Node {
+    use rclrs::CreateBasicExecutor;
+
+    let (node_tx, node_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let context = rclrs::Context::default_from_env().expect("rclrs context");
+        let mut executor = context.create_basic_executor();
+        let node = executor.create_node(node_name).expect("create node");
+        node_tx.send(node).expect("send node handle");
+        executor.spin(rclrs::SpinOptions::default());
+    });
+    let node = node_rx.recv().expect("receive node handle");
+
+    let mut config = (*test_config_uds(path)).clone();
+    for (service, allowed_while_stopped) in services {
+        config.services.insert(
+            service.to_string(),
+            ServiceConfig {
+                msg_type: "std_srvs/srv/SetBool".to_string(),
+                allowed_while_stopped: *allowed_while_stopped,
+            },
+        );
+    }
+    let graph: GraphHandle = Arc::new(Mutex::new(Some(Arc::clone(&node))));
+    tokio::spawn(async move {
+        let _ = talos_agent::server::run(
+            Arc::new(config),
+            make_router(),
+            make_joint_publisher(),
+            graph,
+            make_control(),
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    node
+}
+
+/// A live `SetBool` server on `service`, and the number of calls it has handled.
+fn serve_set_bool(
+    node: &rclrs::Node,
+    service: &str,
+) -> (
+    rclrs::Service<ros_env::std_srvs::srv::SetBool>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use ros_env::std_srvs::srv::{SetBool, SetBool_Request, SetBool_Response};
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&calls);
+    let server = node
+        .create_service::<SetBool, _>(service, move |req: SetBool_Request| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            SetBool_Response {
+                success: true,
+                message: format!("data={}", req.data),
+            }
+        })
+        .expect("create service");
+    (server, calls)
+}
+
+fn call_set_bool(service: &str) -> Request {
+    Request::CallService {
+        service: service.to_string(),
+        request: r#"{"data": true}"#.to_string(),
+    }
+}
+
+/// What [`serve_set_bool`] answers to [`call_set_bool`], as clients see it.
+fn set_bool_result() -> Response {
+    Response::ServiceResult {
+        result: DynValue::Struct {
+            type_name: "std_srvs/srv/SetBool_Response".into(),
+            fields: vec![
+                ("success".into(), DynValue::Bool(true)),
+                ("message".into(), DynValue::String("data=true".into())),
+            ],
+        },
+    }
+}
+
+#[tokio::test]
+async fn uds_call_service_returns_the_typed_response() {
+    const SERVICE: &str = "/talos_service_live_test/set_bool";
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("call.sock").to_string_lossy().into_owned();
+    let node = spawn_service_agent(&path, "talos_service_live_test", &[(SERVICE, false)]).await;
+    let (_server, calls) = serve_set_bool(&node, SERVICE);
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    let reply = client.request(call_set_bool(SERVICE)).await.unwrap();
+    assert_eq!(reply, set_bool_result());
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn uds_latched_stop_refuses_service_calls_unless_allowed() {
+    const REFUSED: &str = "/talos_service_stop_test/refused";
+    const ALLOWED: &str = "/talos_service_stop_test/allowed";
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("call.sock").to_string_lossy().into_owned();
+    let node = spawn_service_agent(
+        &path,
+        "talos_service_stop_test",
+        &[(REFUSED, false), (ALLOWED, true)],
+    )
+    .await;
+    let (_refused_server, refused_calls) = serve_set_bool(&node, REFUSED);
+    let (_allowed_server, _) = serve_set_bool(&node, ALLOWED);
+
+    let mut client = UdsProtocolClient::connect(&path).await.unwrap();
+    send_stop(&mut client).await;
+    expect_error(
+        &mut client,
+        call_set_bool(REFUSED),
+        "software stop is latched",
+    )
+    .await;
+    assert_eq!(refused_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let reply = client.request(call_set_bool(ALLOWED)).await.unwrap();
+    assert_eq!(reply, set_bool_result());
+
+    expect_stop_state(&mut client, Request::ClearStop, false).await;
+    let reply = client.request(call_set_bool(REFUSED)).await.unwrap();
+    assert_eq!(reply, set_bool_result());
+}
+
+/// A call that passed the first stop check and is waiting for its service must
+/// not go out when the service appears after a stop.
+#[tokio::test]
+async fn uds_stop_while_waiting_for_the_service_prevents_the_call() {
+    const SERVICE: &str = "/talos_service_race_test/late";
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("call.sock").to_string_lossy().into_owned();
+    let node = spawn_service_agent(&path, "talos_service_race_test", &[(SERVICE, false)]).await;
+
+    let mut caller = UdsProtocolClient::connect(&path).await.unwrap();
+    let mut stopper = UdsProtocolClient::connect(&path).await.unwrap();
+    let call = tokio::spawn(async move { caller.request(call_set_bool(SERVICE)).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    send_stop(&mut stopper).await;
+    // Not refused by the first check, so the agent is waiting for the service.
+    assert!(!call.is_finished());
+
+    let (_server, calls) = serve_set_bool(&node, SERVICE);
+    match call.await.unwrap() {
+        Response::Error(e) => assert!(e.contains("software stop is latched"), "{e}"),
+        other => panic!("the call went out after the stop: {other:?}"),
+    }
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 #[cfg(feature = "quic")]
 #[tokio::test]
 async fn quic_list_poses_returns_configured_poses() {
@@ -2273,6 +2432,13 @@ fn every_request_but_stop() -> Vec<(Request, bool)> {
             true,
         ),
         (Request::ClearStop, true),
+        (
+            Request::CallService {
+                service: "/some_service".into(),
+                request: "{}".into(),
+            },
+            true,
+        ),
     ]
 }
 
